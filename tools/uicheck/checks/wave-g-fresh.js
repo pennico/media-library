@@ -53,6 +53,9 @@ async function run(b, cfg) {
   await set(8); await knobs(B, {every: 1500, gap: 0});
   s = await until(B, X, 8, 6000);
   ok(s.lib === 8 && s.card === '8', `${L}: while shown, the timer picks up the edit with no focus event ${JSON.stringify(s)}`);
+  await knobs(B, {every: 1e9, gap: 0});
+  const same = await B.evaluate(async () => { if (typeof recheck === 'undefined') return null; const l = LIB, e = LIB_ETAG; await recheck(); return LIB === l && LIB_ETAG === e; });
+  ok(same === true, `${L}: nothing changed elsewhere: a re-check keeps the page's library as it is`);
 
   // ---- hidden: no asking; back: asks again
   await B.evaluate(() => { Object.defineProperty(document, 'hidden', {configurable: true, get: () => true}); document.dispatchEvent(new Event('visibilitychange')); });

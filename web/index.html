@@ -802,11 +802,11 @@ async function recheck() {
   try {
     const tag = LIB_ETAG, lib0 = LIB, rev0 = LIBREV, could = canEdit(), offline = !!SESSION.offline;
     let ses, lib;
-    try { [ses, lib] = await Promise.all([api.session(), api.library()]); } catch (e) { LIB_ETAG = tag; return; }
+    try { [ses, lib] = await Promise.all([api.session(), api.library(null, offline ? null : tag)]); } catch (e) { LIB_ETAG = tag; return; }
     SESSION = ses;
     // drawn only if the library changed elsewhere, nothing changed here meanwhile, and nothing is being edited now;
     // otherwise LIB keeps its copy (and its tag, so the next ask tries again). An open panel gets its item again too.
-    const fresh = LIB_ETAG !== tag || offline, still = () => LIB === lib0 && LIBREV === rev0 && !busyN && !editingNow();
+    const fresh = !!lib && (LIB_ETAG !== tag || offline), still = () => LIB === lib0 && LIBREV === rev0 && !busyN && !editingNow();
     const id = st.selected && !String(st.selected).startsWith("__") && !String(st.selected).startsWith("c:") ? st.selected : null;
     const d = fresh && still() && id ? await api.detail(id).catch(() => null) : null;
     if (fresh && still() && st.selected === (id || st.selected)) {
@@ -841,9 +841,12 @@ const serverApi = {
   },
   session() { return this.get("api/session"); },
   // the library: its ETag is kept (to tell a changed library), and a copy goes to the browser's cache for the next visit
-  // (again when it changed, or now and then for its time); early: the request the page's head already made (G-73)
-  async library(early) {
-    const r = await reach("api/library", {credentials: "same-origin"}, early), j = await r.clone().json().catch(() => ({}));
+  // (again when it changed, or now and then for its time); early: the request the page's head already made (G-73);
+  // known: the ETag the page has, so an unchanged library (a 304 underneath) is not read again and gives null
+  async library(early, known) {
+    const r = await reach("api/library", {credentials: "same-origin"}, early);
+    if (r.ok && known && r.headers.get("ETag") === known) { if (Date.now() - COPY.at > 10 * 60e3) keepCopy(r.body, known); return null; }
+    const j = await r.clone().json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error || "HTTP " + r.status);
     LIB_ETAG = r.headers.get("ETag");
     if (LIB_ETAG !== COPY.etag || Date.now() - COPY.at > 10 * 60e3) keepCopy(r.body, LIB_ETAG);
