@@ -1158,7 +1158,7 @@ function sorted(list, prefs) {
   if (sortKey === "manual") return list;
   if (sortKey === "random") { const r = new Map(list.map(i => [i, rnd(i.id)])); return [...list].sort((a, b) => r.get(a) - r.get(b)); }
   const coll = new Intl.Collator(prefs.locale === "und" ? undefined : prefs.locale, {numeric: true, sensitivity: "base"});
-  const val = {title: titleSort, author: i => i.authorSort || "~", added: i => i.added, finished: i => i.year ?? -1, rating: i => i.rating ?? -1,
+  const val = {title: titleSort, author: i => i.authorSort || "~", added: i => i.added, finished: lastReadKey, rating: i => i.rating ?? -1,
     published: i => i.published ?? -99999, pages: i => amount(i) ?? -1, language: i => langName(SCREEN(i.kind) ? i.origLang : i.lang) || "~", status: i => STATUS_ORDER.indexOf(i.status),
     genre: i => i.genres[0] || "~", version: i => versionOf(i) ? VERSIONS.findIndex(x => x[0] === versionOf(i)) : 9}[sortKey] || (i => i.sort);
   const out = [...list].sort((a, b) => {
@@ -1696,6 +1696,8 @@ const smallCover = url => url && !url.startsWith("data:") ? url.replace(/-320\.j
 const listCover = i => `<button class="lcov" data-open="${i.id}" aria-label="Open ${esc(i.title)}" title="Open the details">${coverSrc(i.cover) ? `<img src="${BADCOV.has(smallCover(coverSrc(i.cover))) ? coverSrc(i.cover) : smallCover(coverSrc(i.cover))}" alt="" loading="lazy" decoding="async">` : `<span class="noimg"></span>`}</button>`;
 // the date of the last finished reading / watch, as precise as it was recorded
 const lastRead = i => { const r = (i.reads || []).at(-1); return r ? String(r[0]).slice(0, r[1] === "year" ? 4 : r[1] === "month" ? 7 : 10) : ""; };
+// the Date read sort (G-13): that date as a number, 20250305; a month or a year alone sorts at its start
+const lastReadKey = i => { const r = lastRead(i); return r ? +r.replace(/-/g, "").padEnd(8, "0") : i.year != null ? i.year * 10000 : -1; };
 // where the last watch was (what the Where cell edits): the last dated watch's place, else the only place recorded
 const lastWhere = i => (i.reads || []).at(-1)?.[4] || ((i.platforms || []).length === 1 ? i.platforms[0] : "");
 // in edit mode every row is a small form: title, makers, status, rating, read/watched date, pages, language, version, categories, added
