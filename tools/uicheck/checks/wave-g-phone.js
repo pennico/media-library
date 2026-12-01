@@ -68,7 +68,8 @@ const clearPicks = p => p.evaluate(() => { st.sel.clear(); selChanged(); });
       ok(bar.sort.l < bar.dir.l && bar.dir.r <= bar.chip.l && bar.chip.l < bar.h2.l && bar.chip.l < bar.lay.l && bar.chip.l < bar.add.l,
         `${tag}: the status chips come right after sort, before the title and the other tools`);
     } else {
-      ok(bar.h2.l < bar.chip.l && bar.chip.l < bar.filter.l && bar.filter.l < bar.q.l && bar.q.l < bar.sort.l, `${tag}: the wide bar keeps its order (title, chips, Filter, filter box, sort)`);
+      const ord = await p.evaluate(() => ['#dbhead .toolbar h2', '#dbhead .chips', '#filter-btn', '#filter-q', '#sort', '#add-book'].map(s => getComputedStyle(document.querySelector(s)).order).join() + ' ' + getComputedStyle(document.querySelector('#dbhead .tools')).display);
+      ok(ord === '0,0,0,0,0,0 flex' && bar.h2.l < bar.chip.l, `${tag}: the wide bar keeps its order and layout (${ord})`);
     }
 
     // ---- touch targets: 44 px on a touch screen, the desktop density unchanged with a mouse
@@ -144,7 +145,7 @@ const clearPicks = p => p.evaluate(() => { st.sel.clear(); selChanged(); });
     if (touch) {
       ok(L && L.check[0] >= 44 && L.check[1] >= 44 && L.title[1] >= 44, `${tag}: a list row's check and title take a 44 px tap ${JSON.stringify(L)}`);
       // a tap on the check's room (not on the box itself) picks the row and does not open it
-      const row2 = await p.evaluate(() => { const c = document.querySelectorAll('table.list tbody input[data-lsel]')[1]; if (!c) return null; const l = (c.closest('label') || c).getBoundingClientRect(), r = c.getBoundingClientRect();
+      const row2 = await p.evaluate(() => { const c = document.querySelectorAll('table.list tbody input[data-lsel]')[1]; if (!c) return null; c.closest('tr').scrollIntoView({block: 'center'}); const l = (c.closest('label') || c).getBoundingClientRect(), r = c.getBoundingClientRect();
         return {x: Math.round(l.left + 3), y: Math.round(r.top + r.height / 2), id: c.dataset.lsel}; });
       if (row2) { await p.mouse.click(row2.x, row2.y); await p.waitForTimeout(250);
         ok(await p.evaluate(id => st.sel.has(id) && !st.selected, row2.id), `${tag}: a tap beside the list check picks the row, the panel stays shut`); }

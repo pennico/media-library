@@ -356,7 +356,7 @@ details.more summary { cursor: pointer; color: var(--muted); font-size: 12.5px; 
     margin: 0 calc(-1 * max(4px, env(safe-area-inset-left, 0px)) + 4px) 18px; padding: 14px 14px 22px; }
   .lib.fullpage > .detail > .dtop { margin: -14px -14px 12px; padding: 8px 14px; }
   .lib.fullpage > .detail { display: block; } .lib.fullpage .detail .head { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 16px; }
-  .lib.fullpage .detail .head > .cov { position: static; } .lib.fullpage .detail h2 { font-size: 20px; }
+  .lib.fullpage .detail .head > .cov { position: static; grid-row: auto; } .lib.fullpage .detail h2 { font-size: 20px; }   /* G-49: beside the title */
   .scrim.on { display: block; }
   .bulkbar.behind { display: none; }
   .pd-copy-l { display: none; }
@@ -433,6 +433,7 @@ table.tv td.num, table.tv th.num { text-align: right; font-variant-numeric: tabu
   #tbl-save, #tbl-cancel { order: -9; } #dbhead #filter-btn { order: -8; } #filter-q { order: -7; } #sort, #sortdir, #shuffle { order: -6; }
   #dbhead .chips { order: -5; } #dbhead .toolbar h2 { order: -4; }
   #dbhead #sel-all, #dbhead #sel-none { display: none; }
+  #dbhead #filter-q { width: 120px; }
   #dbhead .toolbar::after, .vhead .toolbar::after { content: ""; flex: 0 0 14px; order: 99; }   /* the fade never lies on the last control */
 }
 #bulk-all { display: none; } @media (max-width: 760px) { #bulk-all { display: inline-block; } }
