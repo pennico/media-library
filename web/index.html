@@ -1209,7 +1209,7 @@ function renderDatabase() {
         ${prefs.layout === "grid" ? `<span class="segsmall" role="group" aria-label="Cover size">${["s", "m", "l"].map(s => `<button id="size-${s}" data-size="${s}" aria-pressed="${prefs.size === s}">${s.toUpperCase()}</button>`).join("")}</span>` : ""}
         <span class="segsmall" role="group" aria-label="Layout"><button id="lay-grid" data-layout="grid" aria-pressed="${prefs.layout === "grid"}">Grid</button><button id="lay-list" data-layout="list" aria-pressed="${prefs.layout === "list"}">List</button></span>
         ${shelf.kind === "manual" && !sec && canEdit() ? `<button class="btn small" id="shelf-menu" aria-expanded="${st.selected === "__coll"}" title="Add ${noun(kind)}, remove them, change their order, rename">Edit collection</button>` : ""}
-        ${sec && sec.kind === "manual" && canEdit() ? `<button class="btn small" id="section-menu">Section…</button>` : ""}
+        ${sec && sec.kind === "manual" && canEdit() ? `<button class="btn small" id="section-menu" title="Rename it or delete it">Edit section</button>` : ""}
         ${canEdit() || st.tableEdit ? (st.tableEdit ? `<button class="btn small primary" id="tbl-save" title="Save the rows you changed">Save</button><button class="btn small" id="tbl-paste" title="Paste cells copied from Excel or Sheets at the selected cell">Paste</button><button class="btn small" id="tbl-cancel">Cancel</button>`
           : `<button class="btn small" id="tbl-edit" title="Edit the ${noun(kind)} like a spreadsheet: every row, in place">${TBLICO}Edit</button>`) : ""}
         ${canEdit() && !st.listMode && st.sel.size ? `<button class="btn small" id="sel-all" title="Select everything shown">All</button><button class="btn small" id="sel-none" ${st.sel.size ? "" : "disabled"}>None</button>` : ""}
@@ -1473,31 +1473,104 @@ function bulkPop(btn, html) {
 // what puts a trash or a move back: the items' own sections before it, one request per section
 // (each for exactly the items its action changed; what it could not put back is said)
 const undoSaid = (r, msg) => r.errors?.length ? toast(`${msg}: ${r.done} back, ${r.errors.length} not (${r.errors.slice(0, 2).map(e => e.title + ": " + e.error).join("; ")})`, true) : toast(msg);
+const focusUndo = () => { if (document.activeElement === document.body || !document.activeElement) $("toasts").lastElementChild?.querySelector(".tact")?.focus({preventScroll: true}); };
+// G-60 (D53): Delete section's Undo makes the section again (the API has no restore of a deleted section yet): the
+// same name, its place among the sections, and the items that were in it (one in the trash then is not put back)
+const undoSectionDelete = (name, at, items) => () => act(async () => {
+  const s = await api.newSection(name), order = (LIB.sections || []).filter(x => x.kind === "manual" && x.id !== s.id).map(x => x.id);
+  if (at >= 0 && at < order.length) { order.splice(at, 0, s.id); for (let k = 0; k < order.length; k++) await api.editSection(order[k], {position: k + 1}); }
+  const r = items.length ? await api.bulk({items, action: "section", section: s.id}) : {done: 0, errors: []};
+  LIB = await api.library();
+  if (!st.section && st.view === "shelf") { st.section = s.id; st.shelf = allShelf(st.kind)?.id; st.selected = null; st.sel.clear(); }
+  render(); undoSaid(r, "Undone");
+}, null, "undo:section:" + name);
 const undoTrash = ids => () => act(async () => {
-  const r = await api.bulk({items: ids, action: "restore"}); st.trash = null; LIB = await api.library(); render(); undoSaid(r, "Back from the trash");
+  const r = await api.bulk({items: ids, action: "restore"}); st.trash = null; LIB = await api.library(); render(); undoSaid(r, "Undone");
 }, null, "undo:" + ids.join(","));
 function undoSections(was) {          // was: [[id, its section before]]
   return () => act(async () => {
     const by = new Map(); for (const [id, sec] of was) by.set(sec, [...(by.get(sec) || []), id]);
     const r = {done: 0, errors: []};
     for (const [sec, items] of by) { const x = await api.bulk({items, action: "section", section: sec}); r.done += x.done; r.errors.push(...x.errors); }
-    LIB = await api.library(); render(); undoSaid(r, "Back where they were");
+    LIB = await api.library(); render(); undoSaid(r, "Undone");
   }, null, "undo:" + was.map(w => w[0]).join(","));
+}
+// G-18 (D53): Undo of Mark as read / watched, Edit all… and Add to collection… (and the panel's status). The answer
+// does not say what each item had, so the page keeps it: the rows (Edit all's fields), the collection's members, and
+// the readings of those whose status or read date changes, read again right after the action (which tells the readings
+// it made or changed; one added later is left alone). Undo deletes or puts back those readings, then the status (when
+// the readings alone do not make it), the fields and the membership.
+async function readingsOf(ids) {
+  const out = new Map();
+  for (let k = 0; k < ids.length; k += 6)
+    await Promise.all(ids.slice(k, k + 6).map(async id => { const d = await api.detail(id); out.set(id, {status: d.status, readings: d.readings || []}); }));
+  return out;
+}
+const pday = (d, p) => d ? fmtDate(d, p) : "";
+async function readingsBack(was, now) {
+  const r = {done: 0, errors: []};
+  for (const [id, b] of was) {
+    const a = now.get(id); if (!a) continue;
+    try {
+      const old = new Map(b.readings.map(x => [x.id, x])), still = new Set(a.readings.map(x => x.id));
+      for (const x of a.readings) { const o = old.get(x.id);
+        if (!o) await api.deleteReading(x.id);                                            // made by the action
+        else if (o.state !== x.state || o.started !== x.started || o.ended !== x.ended)  // changed by it
+          await api.editReading(x.id, {state: o.state, started: pday(o.started, o.startedPrecision), ended: pday(o.ended, o.endedPrecision)}); }
+      for (const o of b.readings) if (!still.has(o.id))                                  // set aside by To read: added again
+        await api.addReading(id, Object.fromEntries(Object.entries({state: o.state, started: pday(o.started, o.startedPrecision), ended: pday(o.ended, o.endedPrecision),
+          lang: o.lang, medium: o.medium, note: o.note, season: o.season, episodes: o.episodes, platform: o.platform}).filter(([, v]) => v != null && v !== "")));
+      const d = await api.detail(id);
+      if (d.status !== b.status) {         // a status set by hand (To read over a finished reading): set again, without the reading that makes
+        const keep = new Set(d.readings.map(x => x.id)), e = await api.status(id, b.status);
+        for (const x of e.readings || []) if (!keep.has(x.id)) await api.deleteReading(x.id);
+      }
+    } catch (e) { r.errors.push({id, title: LIB.items.find(i => i.id === id)?.title || id, error: e.message}); }
+  }
+  return r;
+}
+function undoWrites(ids, w) {          // w: {reads, after: a promise of readingsOf, rows, fields, coll, added}
+  return () => act(async () => {
+    const r = w.reads ? await readingsBack(w.reads, await w.after) : {done: 0, errors: []}, f = w.fields || {};
+    if (w.rows) {
+      const rows = ids.map(id => { const i = w.rows.get(id), patch = {}; if (!i) return null;
+        if ("rating" in f) (patch.entry ??= {}).rating = i.rating;
+        if (f.added) (patch.entry ??= {}).added = i.added;
+        if (f.genres) patch.genres = i.genres;
+        if (f.tags) patch.tags = i.tags;
+        if (i.kind === "book" && (f.format || f.lang)) patch.edition = Object.assign(f.format ? {format: i.format} : {}, f.lang ? {lang: i.lang} : {});
+        return Object.keys(patch).length ? {id, patch} : null; }).filter(Boolean);
+      if (rows.length) r.errors.push(...(await api.batchEdit(rows)).errors);
+    }
+    if (w.coll && w.added?.length) await api.shelfItems(w.coll, {remove: w.added});
+    r.done = ids.length - new Set(r.errors.map(e => e.id)).size;
+    LIB = await api.library();
+    if (st.selected && LIB.items.some(i => i.id === st.selected)) st.detail = await api.detail(st.selected);
+    render(); undoSaid(r, "Undone");
+  }, null, "undo:w:" + ids.join(","));
 }
 const doneIds = (ids, r) => { const bad = new Set((r.errors || []).map(e => e.id)); return ids.filter(i => !bad.has(i)); };
 async function bulkRun(body, okMsg, keep) {
   const items = [...st.sel], before = items.map(id => [id, LIB.items.find(i => i.id === id)?.section ?? null]);
+  const f = body.fields || {}, rows = new Map(items.map(id => [id, LIB.items.find(i => i.id === id)]).filter(x => x[1]));
+  const coll = body.shelf || f.collection, had = new Set(coll && LIB.shelves.find(s => s.id === coll)?.items || []);
   await act(async () => {
+    const reads = body.action === "status" || f.status || f.ended      // G-18: the readings Undo needs, before and right after
+      ? await readingsOf(items.filter(id => f.ended || rows.get(id)?.status !== (body.status || f.status))) : null;
     const r = await api.bulk(Object.assign({items}, body)), ok = doneIds(items, r);
+    const after = reads && readingsOf([...reads.keys()].filter(id => ok.includes(id))); after?.catch(() => {});
     const undo = !ok.length ? null : body.action === "trash" ? undoTrash(ok)
-      : ["section", "archive", "unarchive"].includes(body.action) ? undoSections(before.filter(([id]) => ok.includes(id))) : null;
+      : ["section", "archive", "unarchive"].includes(body.action) ? undoSections(before.filter(([id]) => ok.includes(id)))
+      : body.action === "status" && !reads.size ? null : undoWrites(ok, {reads, after, rows: body.action === "edit" ? rows : null, fields: f, coll, added: ok.filter(id => !had.has(id))});
+    // one form for counts (G-64): "2 moved to the trash"
+    const what = body.action === "collection" && LIB.shelves.find(s => s.id === coll) ? "added to " + LIB.shelves.find(s => s.id === coll).name : okMsg[0].toLowerCase() + okMsg.slice(1);
     LIB = await api.library();
     if (!keep) st.sel.clear();
     st.delAsk = null; closeBulkPop();
     if (st.selected && !LIB.items.some(i => i.id === st.selected)) { st.selected = null; st.detail = null; }
     else if (st.selected && !st.selected.startsWith("c:")) st.detail = await api.detail(st.selected);
     render();
-    toast(r.errors.length ? `${okMsg}: ${r.done} done, ${r.errors.length} not (${r.errors.slice(0, 2).map(e => e.title + ": " + e.error).join("; ")})` : okMsg + ": " + r.done, !!r.errors.length,
+    toast(r.errors.length ? `${r.done} ${what}, ${r.errors.length} not (${r.errors.slice(0, 2).map(e => e.title + ": " + e.error).join("; ")})` : r.done + " " + what, !!r.errors.length,
       undo ? {label: "Undo", run: undo} : null);
     if (undo && (document.activeElement === document.body || !document.activeElement)) $("toasts").lastElementChild?.querySelector(".tact")?.focus({preventScroll: true});
   }, null, "bulk");
@@ -1550,10 +1623,10 @@ function sectionMenu() {
   const sec = sectionOf(st.section);
   st.selected = "__section"; renderDatabase();
   const d = $("detail"); d.hidden = false; $("lib").classList.add("withdetail");
-  d.innerHTML = `<button class="xbtn" id="d-close" aria-label="Close">✕</button><h2>Section</h2>
+  d.innerHTML = `<button class="xbtn" id="d-close" aria-label="Close">✕</button><h2>Edit section</h2>
     <form class="form" id="sectionform"><label for="sc-name">Name</label><input id="sc-name" value="${esc(sec.name)}" maxlength="100">
-    <div class="row-actions full"><button type="button" class="btn small danger" id="sc-delete">Delete section</button><span style="flex:1"></span><button class="btn small primary" type="submit">Rename</button></div></form>
-    <p class="muted" style="font-size:12.5px">Deleting a section puts what is in it back in the library; nothing is deleted.</p>`;
+    <div class="row-actions full"><button class="btn small primary" type="submit">Rename</button></div></form>
+    <div class="d-sec"><button type="button" class="btn small danger" id="sc-delete">Delete section</button> <span class="muted" style="font-size:12.5px">What is in it goes back to the library; nothing is deleted. Undo is in the message.</span></div>`;
 }
 async function renderTrash() {
   const v = $("v-database");
@@ -2733,7 +2806,10 @@ document.addEventListener("click", async e => {
   if (t.dataset.section) { st.q = ""; st.section = t.dataset.section; st.shelf = allShelf(st.kind)?.id; st.view = "shelf"; st.selected = null; st.sel.clear();
     st.filter = "all"; st.listSort = null; render(); return; }
   if (t.id === "section-menu") return sectionMenu();
-  if (t.id === "sc-delete") { const sid = st.section; await act(async () => { await api.deleteSection(sid); LIB = await api.library(); st.section = null; st.selected = null; render(); }, "Section deleted: its items are back in the library"); return; }
+  if (t.id === "sc-delete") { const sid = st.section, name = sectionOf(sid)?.name, at = (LIB.sections || []).filter(x => x.kind === "manual").findIndex(x => x.id === sid),
+      items = LIB.items.filter(i => i.section === sid).map(i => i.id);
+    await act(async () => { await api.deleteSection(sid); LIB = await api.library(); st.section = null; st.selected = null; render();
+      toast("Section deleted: its items are back in the library", false, {label: "Undo", run: undoSectionDelete(name, at, items)}); focusUndo(); }); return; }
   if (t.dataset.bulk) {
     const b = t.dataset.bulk, done = LABEL[st.kind].completed.toLowerCase();
     if (b === "clear") { st.sel.clear(); selChanged(); return; }
@@ -2860,7 +2936,9 @@ document.addEventListener("click", async e => {
     const b = catBtn(); if (b) b.textContent = (st.rowCats[st.catRow].join(", ") || "—") + " ▾"; return; }
   if (t.id === "d-close") return closeDetail();
   const id = st.selected;
-  if (t.dataset.status) { if (await act(async () => afterItemChange(await api.status(id, t.dataset.status)), "Status saved")) {} return; }
+  if (t.dataset.status) { const was = st.detail?.id === id ? new Map([[id, {status: st.detail.status, readings: st.detail.readings || []}]]) : null;     // G-18: Undo
+    await act(async () => { await afterItemChange(await api.status(id, t.dataset.status)); const d = st.detail;
+      toast("Status saved", false, was && d?.id === id && d.status !== was.get(id).status ? {label: "Undo", run: undoWrites([id], {reads: was, after: Promise.resolve(new Map([[id, {status: d.status, readings: d.readings || []}]]))})} : null); }); return; }
   if (t.dataset.version) { const on = t.getAttribute("aria-pressed") === "true", code = on ? null : VERSIONS.find(x => x[0] === t.dataset.version)[2];
     await act(async () => afterItemChange(await api.patch(id, {edition: {format: code}})), on ? "Version cleared" : "Version saved"); return; }
   if (t.dataset.rating !== undefined && t.closest(".rating")) { const v = t.dataset.rating === "" ? null : +t.dataset.rating; await act(async () => afterItemChange(await api.patch(id, {entry: {rating: v}})), "Rating saved"); return; }
