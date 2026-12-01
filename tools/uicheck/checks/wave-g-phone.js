@@ -28,7 +28,7 @@ async function open(b, sc, theme) {
   const ctx = await b.newContext({extraHTTPHeaders: {"Tailscale-User-Login": process.env.ML_LOGIN || "me@x"}, viewport: sc.viewport,
     hasTouch: !!sc.hasTouch, isMobile: !!sc.isMobile, colorScheme: theme, reducedMotion: 'reduce'});
   const p = await ctx.newPage(); p.on('pageerror', e => errs.push(`${sc.name} ${theme}: ${e.message}`));
-  await p.goto(BASE); await p.waitForFunction(() => window.LIB && LIB.shelves.length && document.querySelector('#kinds [aria-current=true]'));
+  await p.goto(BASE); await p.waitForFunction(() => typeof LIB !== 'undefined' && LIB.shelves.length && document.querySelector('#kinds [aria-current=true]'));
   await p.evaluate(async pw => { const r = await api.unlock(pw); SESSION.unlockedUntil = r.expiresAt; render(); }, PW);
   await p.evaluate(HELPERS);
   await p.evaluate(() => document.getElementById('kind-book').click());
