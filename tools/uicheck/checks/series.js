@@ -4,6 +4,7 @@
 // ‹ › counting the card once; the page view; the list layout; a section; search; the trash; Movies' film collection;
 // an older kept library; 375 px; locked.
 const { chromium } = require('playwright');
+const { toGrid, toRow } = require('../helpers');
 const BASE = process.env.ML_BASE || 'http://127.0.0.1:8199/', PW = process.env.ML_PW || 'pw-bench';
 let fails = 0; const ok = (c, m) => { if (!c) fails++; console.log(c ? 'PASS' : 'FAIL', m); };
 (async () => {
@@ -11,7 +12,7 @@ let fails = 0; const ok = (c, m) => { if (!c) fails++; console.log(c ? 'PASS' : 
   const ctx = await b.newContext({ extraHTTPHeaders: {"Tailscale-User-Login": process.env.ML_LOGIN || "me@x"}, viewport: {width: 1400, height: 900} });
   const p = await ctx.newPage(); const errs = []; p.on('pageerror', e => errs.push(e.message));
   await p.goto(BASE); await p.waitForFunction(() => LIB.shelves.length && document.querySelector('#kinds [aria-current=true]'));
-  await p.click('#kind-book'); await p.waitForSelector('#grid .book');
+  await p.click('#kind-book'); await toGrid(p); await p.waitForSelector('#grid .book');
   if (await p.locator('#sort').inputValue() !== 'title') { await p.selectOption('#sort', 'title'); await p.waitForTimeout(200); }
   // four books of the main library with four different years, oldest first
   const [A, B, C, D] = await p.evaluate(() => { const seen = new Set(), out = [];
@@ -35,7 +36,9 @@ let fails = 0; const ok = (c, m) => { if (!c) fails++; console.log(c ? 'PASS' : 
   await sel([C.id, A.id, B.id]);
   await p.waitForSelector('[data-bulk=gnew]');
   ok((await p.locator('[data-bulk=gnew]').textContent()).trim() === 'Create series…', 'the bar has Create series…');
-  ok(await p.locator('[data-bulk=gadd]').count() === 0, 'no Add to series… while there is no series');
+  // the library may have book series of its own: then Add to series… is offered, else not
+  const had = await p.evaluate(() => (LIB.groups || []).filter(g => g.kind === 'book').length);
+  ok(await p.locator('[data-bulk=gadd]').count() === (had ? 1 : 0), had ? `Add to series… (the library has ${had} book series)` : 'no Add to series… while there is no series');
   await p.click('[data-bulk=gnew]'); await p.waitForSelector('#gc-name');
   const sug = await p.inputValue('#gc-name');
   ok(sug.length > 0 && await p.evaluate(() => document.activeElement?.id === 'gc-name'), `the name is asked, with a suggestion to type over ("${sug}")`);
@@ -142,7 +145,10 @@ let fails = 0; const ok = (c, m) => { if (!c) fails++; console.log(c ? 'PASS' : 
 
   // ---- the list layout: one row per book, the series in the title's tip
   await p.click('#lay-list'); await p.waitForSelector('table.list');
-  ok(await p.locator(`#r-${A.id}`).count() === 1 && await p.locator(`#r-${C.id}`).count() === 1, 'the list: a row per book');
+  // a list over 150 rows draws only the rows near the screen: scroll to each first
+  await toRow(p, C.id); const cRow = await p.locator(`#r-${C.id}`).count();
+  await toRow(p, A.id);
+  ok(await p.locator(`#r-${A.id}`).count() === 1 && cRow === 1, 'the list: a row per book');
   ok((await p.locator(`#r-${A.id} .ltitle`).getAttribute('title')).includes(name), 'the title\'s tip names the series');
   await p.click('#lay-grid'); await p.waitForSelector('#grid .book');
 
@@ -195,7 +201,7 @@ let fails = 0; const ok = (c, m) => { if (!c) fails++; console.log(c ? 'PASS' : 
     await p.screenshot({path: process.env.SHOTS + '/series-create.png'}); await p.click('#gc-cancel'); await sel([]); }
 
   // ---- Movies (D82): the bar adds films to a film collection and takes them out, but makes none
-  await p.click('#kind-movie'); await p.waitForTimeout(300);
+  await p.click('#kind-movie'); await toGrid(p);
   const test = await p.evaluate(() => (LIB.sections || []).find(s => s.kind === 'test')?.id);
   await p.evaluate(s => { st.section = s; st.selected = null; render(); }, test); await p.waitForSelector('#grid .book');
   const films = await p.evaluate(() => LIB.items.filter(i => i.kind === 'movie' && i.section === st.section && !i.coll).slice(0, 2).map(i => i.id));

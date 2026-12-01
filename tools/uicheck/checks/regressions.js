@@ -1,4 +1,5 @@
 const { chromium } = require('playwright');
+const { toGrid, cloneLibrary } = require('../helpers');
 const BASE = process.env.ML_BASE || 'http://127.0.0.1:8199/', PW = process.env.ML_PW || 'pw-bench';
 let fails = 0; const ok = (c, m) => { if (!c) fails++; console.log(c ? 'PASS' : 'FAIL', m); };
 (async () => {
@@ -7,8 +8,9 @@ let fails = 0; const ok = (c, m) => { if (!c) fails++; console.log(c ? 'PASS' : 
   const p = await ctx.newPage(); const errs = []; p.on('pageerror', e => errs.push(e.message));
   await p.goto(BASE); await p.waitForSelector('#grid .book, table.list tbody tr');
   await p.evaluate(async pw => { const r = await api.unlock(pw); SESSION.unlockedUntil = r.expiresAt; render(); }, PW);
-  await p.click('#kind-book'); if (await p.locator('#lay-grid[aria-pressed=false]').count()) await p.click('#lay-grid');
+  await p.click('#kind-book'); await toGrid(p);
   await p.waitForSelector('#grid .book');
+  const plain = p.locator('#grid > .book:not(.group)');          // a card of one book (a series' card opens the series)
   // row toggle after reversing the order selects what is on that row now
   await p.selectOption('#sort', 'title'); await p.click('#sortdir'); await p.waitForTimeout(200);
   await p.locator('#boards .rowsel').first().click();
@@ -21,19 +23,18 @@ let fails = 0; const ok = (c, m) => { if (!c) fails++; console.log(c ? 'PASS' : 
   await p.evaluate(async () => { LIB = await api.library(); renderDatabase(); });
   ok(await p.evaluate(() => [...document.querySelectorAll('#grid > .book')].every(b => b.__k === 1)), 'a full library reload keeps every unchanged card node');
   // a kept action is dropped when another book is open by unlock time
-  await p.locator('#grid .book').nth(2).click(); await p.waitForTimeout(1900);
+  await plain.nth(2).click(); await p.waitForTimeout(1900);
   const idA = await p.evaluate(() => st.selected), before = await p.evaluate(id => LIB.items.find(i => i.id === id).rating, idA);
   await p.evaluate(() => { SESSION.unlockedUntil = null; renderKeybar(); });
   await p.evaluate(id => act(async () => afterItemChange(await api.patch(id, {entry: {rating: 2}})), 'Rating saved'), idA);
   ok(await p.evaluate(() => !!st.pending), 'a change while locked is kept');
-  await p.locator('#grid .book').nth(5).click(); await p.waitForTimeout(400);
+  await plain.nth(5).click(); await p.waitForTimeout(400);
   await p.fill('#key-input', PW); await p.keyboard.press('Enter'); await p.waitForTimeout(800);
   const after = await p.evaluate(async id => (await (await fetch('api/items/' + id)).json()).rating, idA);
   ok(after === before && (await p.evaluate(() => lastToast())).includes('moved on'), 'unlocking after moving to another book does not apply it (rating ' + before + ' -> ' + after + ')');
   await p.click('#d-close');
   // windowed list: a redraw deep in the list keeps the place; Tab reaches rows past the drawn ones
-  await p.evaluate(n => { const o = LIB.items.slice(); const out=[]; for (let k=0;k<n;k++) for (const i of o) out.push(k ? {...i, id: i.id+'_'+k} : i); LIB.items = out;
-    const sh = LIB.shelves.find(s => s.id === st.shelf); sh.items = LIB.items.filter(i => i.kind === 'book').map(i => i.id); render(); }, 10);
+  await cloneLibrary(p, 1100);                 // 10 copies, or more for a small library: over 1000 rows
   await p.click('#lay-list'); await p.waitForTimeout(200);
   await p.evaluate(() => scrollTo(0, 600 * LWIN.rowH)); await p.waitForTimeout(200);
   const y0 = await p.evaluate(() => scrollY); await p.evaluate(() => render()); await p.waitForTimeout(200);
