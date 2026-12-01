@@ -1292,8 +1292,9 @@ const collMakers = films => [...new Set(films.flatMap(f => (f.authors || "").spl
 // the group's items the library holds (Archive and Test too), in the group's order
 const groupItems = gid => LIB.items.filter(i => i.coll?.id === gid).sort(byPos);
 const groupOf = gid => (LIB.groups || []).find(g => g.id === gid);
-// the words (D80): "Series" in a book's own context, "book series" where TV series can show too; films keep "collection"
-const GWORD = {book: ["series", "book series", "Series", "Book series"], movie: ["collection", "film collection", "Collection", "Film collection"]};
+// the words (D80): "Series" in a book's own context, "book series" where TV series can show too; films always say
+// "film collection" (G-56: "collection" alone is the left pane's)
+const GWORD = {book: ["series", "book series", "Series", "Book series"], movie: ["film collection", "film collection", "Film collection", "Film collection"]};
 const gword = (kind, form = 0) => (GWORD[kind] || GWORD.movie)[form];
 const doneWord = kind => kind === "book" ? "read" : "watched";
 function collCard(coll, films) {
@@ -2463,10 +2464,14 @@ function versionHtml(d, edit) {
     ${fine ? `<span class="muted">${esc(fine)}</span>` : fromRead ? `<span class="muted">last read as ${esc(versionLabel(fromRead).toLowerCase())}</span>` : !cur ? `<span class="muted">not set</span>` : ""}</div>`;
 }
 const mediumLabel = m => (FORMATS.find(f => f[0] === m)?.[1] || m || "").toLowerCase();
+// where a reading or watch came from (D47), unless that is the place it was watched ("on Netflix" from Netflix's export: G-57)
+const srcChip = (r, kind) => { const s = SRC[r.source] || r.source;
+  return !r.source || r.source === "owner" || r.platform && (r.source === r.platform || fold(s) === fold(platformName(r.platform))) ? ""
+    : `<span class="src" title="This ${SCREEN(kind) ? "watch" : "reading"} was imported from ${esc(s)}">from ${esc(s)}</span>`; };
 function readingsHtml(d, edit) {
   const L = LABEL[d.kind], eps = r => { const s = (d.screen?.seasons || []).find(x => x.number === r.season); return r.episodes != null ? r.episodes + (s?.episodes ? "/" + s.episodes : "") + " episodes" : null; };
   const rows = d.readings.map(r => st.readingEdit === r.id ? readingForm(r) : `<div class="reading"><span>${r.season != null ? `<b>Season ${r.season}</b> · ` : ""}${esc(L[r.state] || r.state)}${r.ended ? " " + esc(fmtDate(r.ended, r.endedPrecision)) : ""}${r.endedPrecision === "year" ? ` <span class="muted">(year only)</span>` : ""}</span>
-    <span class="sub">${[r.started && r.started !== r.ended ? "started " + fmtDate(r.started, r.startedPrecision) : null, eps(r), r.platform ? "on " + platformName(r.platform) : null, r.lang ? "in " + langName(r.lang) : null, r.medium ? "as " + mediumLabel(r.medium) : null, r.progress != null ? r.progress + "%" : null, r.note].filter(Boolean).map(esc).join(" · ")}${r.source !== "owner" ? `<span class="src">${esc(SRC[r.source] || r.source)}</span>` : ""}</span>
+    <span class="sub">${[r.started && r.started !== r.ended ? "started " + fmtDate(r.started, r.startedPrecision) : null, eps(r), r.platform ? "on " + platformName(r.platform) : null, r.lang ? "in " + langName(r.lang) : null, r.medium ? "as " + mediumLabel(r.medium) : null, r.progress != null ? r.progress + "%" : null, r.note].filter(Boolean).map(esc).join(" · ")}${srcChip(r, d.kind)}</span>
     ${edit ? `<span class="acts"><button class="btn small" id="rd-e-${r.id}" data-redit="${r.id}">Edit</button></span>` : ""}</div>`).join("");
   return (st.readingEdit === "new" ? readingForm(null) : "") + (rows || (st.readingEdit === "new" ? "" : `<p class="muted" style="margin:0">None yet.</p>`));
 }
@@ -2518,7 +2523,7 @@ function screenDetailsHtml(d) {
     ${d.kind === "series" ? row("Last aired", esc(x.lastAired ? fmtKey(x.lastAired) : ""), tag("last_air_date")) + row("Status", esc(STATUS[x.status] || ""), tag("status"))
       + row("Episodes", esc([x.seasonCount ? x.seasonCount + " season" + (x.seasonCount === 1 ? "" : "s") : null, x.episodeCount ? x.episodeCount + " episodes" : null, x.episodeRuntime ? "about " + fmtRuntime(x.episodeRuntime) + " each" : null].filter(Boolean).join(" · ")), tag("episode_count"))
       : row("Runtime", esc(fmtRuntime(x.runtime)), tag("runtime_min"))}
-    ${d.coll ? `<dt>Collection</dt><dd><button class="linkbtn" id="d-coll" data-open="c:${esc(d.coll.id)}" title="All its films">${esc(d.coll.name)}</button>${srcTag("group", "group_id")}</dd>` : ""}
+    ${d.coll ? `<dt>${gword(d.kind, 2)}</dt><dd><button class="linkbtn" id="d-coll" data-open="c:${esc(d.coll.id)}" title="All its ${noun(d.kind)}">${esc(d.coll.name)}</button>${srcTag("group", "group_id")}</dd>` : ""}
     ${row("Country", esc((x.countries || []).map(countryName).join(", ")), tag("origin_countries"))}
     ${d.genreList.length ? `<dt>Genres</dt><dd class="tags">${d.genreList.map(g => `<span class="tag genre">${esc(g)}</span>`).join("")}</dd>` : ""}
     ${d.tagList.length ? `<dt>Tags</dt><dd class="tags">${d.tagList.map(g => `<span class="tag">${esc(g)}</span>`).join("")}</dd>` : ""}
@@ -2529,7 +2534,7 @@ function screenDetailsHtml(d) {
 // the one before and after, so the next one opens from here instead of from the group's card on the shelf
 function collStripHtml(d) {
   if (!d.coll || !GROUPED(d.kind)) return "";
-  const f = groupItems(d.coll.id), k = f.findIndex(x => x.id === st.selected), what = d.kind === "book" ? "book" : "film";
+  const f = groupItems(d.coll.id), k = f.findIndex(x => x.id === st.selected), what = noun(d.kind, 1);
   if (f.length < 2 || k < 0) return "";
   const nav = (x, dir) => x ? `<button class="btn small" id="cs-${dir}" data-open="${x.id}" title="${esc(tt(x))}" aria-label="${dir === "prev" ? "Previous" : "Next"} ${what}: ${esc(tt(x))}">${dir === "prev" ? "‹" : "›"}</button>` : `<button class="btn small" disabled aria-hidden="true">${dir === "prev" ? "‹" : "›"}</button>`;
   return `<div class="collstrip" aria-label="${esc(d.coll.name)}">
@@ -2559,7 +2564,7 @@ function collDetailHtml(d) {
     <div class="head"><div class="cov">${coverSrc(f[0]?.cover) ? `<img src="${coverSrc(f[0].cover)}" alt="">` : `<span class="ph">${esc(d.name)}</span>`}</div>
       <div style="min-width:0"><div class="eyebrow">${esc(gword(d.kind, 3))}${d.tmdb ? " · from TMDB" : ""}</div><h2 id="d-title" tabindex="-1">${esc(d.name)}</h2><div>${esc(collMakers(f).join(", "))}</div>
         <div class="muted" style="font-size:12.5px;margin-top:4px">${esc(facts.filter(Boolean).join(" · "))}</div></div></div>
-    <div class="dbody"><div class="d-sec"><h3>${book ? "Books" : "Films"}</h3><p class="muted" style="font-size:12.5px;margin:0 0 10px" id="g-read">${f.length ? `${seen} of ${f.length} ${doneWord(d.kind)}. Open a${book ? " book for its readings" : " film for its watches"}, rating and details.` : `No ${noun(d.kind)} in this ${word} now.`}${edit && f.length > 1 ? " Change the order with the arrows." : ""}</p>
+    <div class="dbody"><div class="d-sec"><h3>${book ? "Books" : "Movies"}</h3><p class="muted" style="font-size:12.5px;margin:0 0 10px" id="g-read">${f.length ? `${seen} of ${f.length} ${doneWord(d.kind)}. Open a${book ? " book for its readings" : " movie for its watches"}, rating and details.` : `No ${noun(d.kind)} in this ${word} now.`}${edit && f.length > 1 ? " Change the order with the arrows." : ""}</p>
       <ol class="seasons grlist" id="g-items">${f.map((x, k) => groupRowHtml(x, k, f.length, edit, d)).join("")}</ol></div>
     ${edit ? `<div class="d-sec"><h3>Name</h3><form class="ce-name" id="gform"><input id="gf-name" value="${esc(d.name)}" maxlength="300" aria-label="${Word} name" autocomplete="off"><button class="btn small" type="submit">Rename</button></form></div>
     <div class="d-sec"><button type="button" class="btn small danger" id="gf-delete">Delete ${word}</button> <span class="muted" style="font-size:12.5px">The ${noun(d.kind)} stay in your library; Undo is in the message.</span></div>` : ""}</div>`;
