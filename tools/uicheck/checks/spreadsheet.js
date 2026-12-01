@@ -28,14 +28,13 @@ let fails = 0; const ok = (c, m) => { if (!c) fails++; console.log(c ? 'PASS' : 
   await p.locator('tr.editing').nth(0).locator('[data-f=status]').click();   // anchor at row0 status
   await paste('Read\t7\t2024-03-05\nTo read\t\t2023\nAbandoned\t9.6\t');
   ok(await val(0,'status')==='Read' && await val(0,'rating')==='7' && await val(0,'ended')==='2024-03-05', 'paste block row 0');
-  // row 1 pastes "To read" with a date: what its status shows before Save follows the Edit-mode rule for a date read
-  // (a date read wins: it becomes Read), not checked here; its rating stays empty
-  ok(['—', ''].includes(await val(1,'rating')), 'paste block row 1 (empty rating)');
+  // row 1 pastes "To read" with a date: a date read wins, so the row shows Read before Save; its rating stays empty
+  ok(await val(1,'status')==='Read' && await val(1,'ended')==='2023' && ['—', ''].includes(await val(1,'rating')), 'paste block row 1 (a date read wins: Read, empty rating)');
   ok(await val(2,'status')==='Abandoned' && await val(2,'rating')==='10', 'paste row 2 (9.6 -> 10)');
-  // tinted: only cells whose pasted value differs from the stored one (row 0: 3, row 1: the date, and its status when
-  // the date makes it Read, row 2: status and rating)
+  // tinted: only cells whose pasted value differs from the stored one (row 0: 3, row 1: the date and the status it
+  // makes Read, row 2: status and rating)
   const nDirty = await p.locator('td.dirty').count();
-  ok(nDirty >= 6 && nDirty <= 7, 'dirty cells tinted: ' + nDirty);
+  ok(nDirty === 7, 'dirty cells tinted: ' + nDirty);
   // 2. invalid value
   await p.locator('tr.editing').nth(3).locator('[data-f=rating]').click();
   await paste('99');   // single value, single cell -> native paste path (no tab) => no grid handling
@@ -66,8 +65,8 @@ let fails = 0; const ok = (c, m) => { if (!c) fails++; console.log(c ? 'PASS' : 
   // the server, by the rows' ids (a save may re-sort the list)
   const srv = await p.evaluate(async ids => { const r = await (await fetch('api/library')).json(); return ids.map(id => r.items.find(i => i.id === id)).map(i => [i.title, i.status, i.rating, (i.reads.at(-1)||[])[0]]); }, mine);
   ok(srv.every(r => r[2] === 3), 'saved on the server: the five ratings are 3');
-  // row 1 (To read with a date) is left to the Edit-mode rule for a date read, as above
-  ok(srv[0][1] === 'completed' && srv[0][3] === '2024-03-05' && srv[2][1] === 'dropped', 'saved on the server: the pasted statuses and date ' + JSON.stringify(srv.map(r => r.slice(1))));
+  // row 1 (To read pasted with a date) is saved the way it showed: Read, read in 2023
+  ok(srv[0][1] === 'completed' && srv[0][3] === '2024-03-05' && srv[1][1] === 'completed' && String(srv[1][3]).startsWith('2023') && srv[2][1] === 'dropped', 'saved on the server: the pasted statuses and date ' + JSON.stringify(srv.map(r => r.slice(1))));
   await p.fill('#filter-q', '');
   // 9. (1.0.1) Edit from the grid goes to the spreadsheet; a movie's runtime, original language and Where are cells that save
   await p.click('#kind-movie'); if (await p.locator('#lay-grid[aria-pressed=false]').count()) await p.click('#lay-grid');
