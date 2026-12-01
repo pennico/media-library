@@ -16,7 +16,7 @@
 :root {
   --bg: #f6efe2; --panel: #fcf8f0; --sunk: #f2e9d9; --fg: #2b2118; --muted: #6e5a43; --line: #e2d5bf;
   --sel: #f0e3c8; --accent: #2f6f5b; --accent-soft: #dfeadf; --on-accent: #ffffff;
-  --ok: #2f8a5f; --ok-soft: #e1f0e2; --warn: #9a6514; --warn-soft: #f6ead4; --bad: #c2412d; --bad-soft: #f6dfda;
+  --ok: #24704c; --ok-soft: #e1f0e2; --warn: #855510; --warn-soft: #f6ead4; --bad: #ad3925; --bad-soft: #f6dfda;
   --chart: #16805a;
   /* categorical slots for the pies (validated: adjacent pairs apart for colour-blind eyes too); Other is grey */
   --c1: #2a78d6; --c2: #eb6834; --c3: #1baf7a; --c4: #eda100; --c5: #e87ba4; --c6: #008300; --c7: #6250d6; --c8: #e34948; --c-other: #b3a690; --grid: #ebe1cf; --shadow: rgb(60 35 10 / 0.16);
@@ -319,6 +319,8 @@ textarea { min-height: 110px; resize: vertical; }
 .rform label { font-size: 11.5px; color: var(--muted); display: flex; flex-direction: column; gap: 2px; }
 .rform input, .rform select { padding: 4px 7px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); font-size: 13px; width: 100%; }
 .rform .full { grid-column: 1 / -1; }
+.rform .rf-hint { font-size: 11.5px; color: var(--muted); margin-top: -2px; }     /* G-58: the date format said once */
+@media (max-width: 760px) { .rform .nfull { grid-column: 1 / -1; } }
 .tags { display: flex; flex-wrap: wrap; gap: 4px; }
 .tag { font-size: 12px; border: 1px solid var(--line); border-radius: 999px; padding: 0 8px; }
 .tag.genre { background: var(--accent-soft); border-color: transparent; }
@@ -354,7 +356,7 @@ details.more summary { cursor: pointer; color: var(--muted); font-size: 12.5px; 
     margin: 0 calc(-1 * max(4px, env(safe-area-inset-left, 0px)) + 4px) 18px; padding: 14px 14px 22px; }
   .lib.fullpage > .detail > .dtop { margin: -14px -14px 12px; padding: 8px 14px; }
   .lib.fullpage > .detail { display: block; } .lib.fullpage .detail .head { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 16px; }
-  .lib.fullpage .detail .head > .cov { position: static; } .lib.fullpage .detail h2 { font-size: 20px; }
+  .lib.fullpage .detail .head > .cov { position: static; grid-row: auto; } .lib.fullpage .detail h2 { font-size: 20px; }   /* G-49: beside the title */
   .scrim.on { display: block; }
   .bulkbar.behind { display: none; }
   .pd-copy-l { display: none; }
@@ -414,6 +416,40 @@ table.tv td.num, table.tv th.num { text-align: right; font-variant-numeric: tabu
 .toast .tx { border: 0; background: none; color: inherit; opacity: .7; padding: 2px 6px; font-size: 12px; }
 .toast.bad { background: var(--bad); color: var(--on-bad, #fff); }
 @media (hover: none) and (pointer: coarse) { input:not([type=checkbox]):not([type=radio]):not([type=range]), select, textarea { font-size: 16px !important; } }
+/* G-14, G-19, G-45, G-46, G-48, G-70: phones and touch screens, and contrast.
+   A touch screen gets 44 px targets (as reader.html's --tap); a mouse keeps the desktop density. */
+@media (pointer: coarse) {
+  .btn, .chip, .segsmall button, .xbtn, .toast button, table.list .ltitle, select, .toolbar input[type=search] { min-height: 44px; }
+  .xbtn, .toast button, .bulkbar button, #sortdir, #shuffle { min-width: 44px; }
+  details summary { min-height: 44px; padding-block: 12px; }
+  .rowsel::before { content: ""; position: absolute; inset: -11px; }            /* the row toggle stays small on the board, its tap is 45 px */
+  table.list .lhit { display: grid; place-items: center; min-width: 44px; min-height: 44px; margin: -6px -10px; cursor: pointer; }
+}
+@media (max-width: 760px) {
+  .app { grid-template-rows: auto auto 1fr; }                /* the side pane's row no longer stretches when the shelf is empty */
+  /* the page bar's first screen: Filter, the filter box, sort, the status chips (Save / Cancel before them in Edit mode),
+     then the title and the rest; All goes to the selection bar (All N), the bar's ✕ is None */
+  #dbhead .tools { display: contents; }
+  #tbl-save, #tbl-cancel { order: -9; } #dbhead #filter-btn { order: -8; } #filter-q { order: -7; } #sort, #sortdir, #shuffle { order: -6; }
+  #dbhead .chips { order: -5; } #dbhead .toolbar h2 { order: -4; }
+  #dbhead #sel-all, #dbhead #sel-none { display: none; }
+  #dbhead #filter-q { width: 120px; }
+  .bulkbar > b { order: -3; } #bulk-all { order: -2; } .bulkbar [data-bulk=clear] { order: -1; }   /* count, All N and ✕ on the first row */
+  #dbhead .toolbar::after, .vhead .toolbar::after { content: ""; flex: 0 0 14px; order: 99; }   /* the fade never lies on the last control */
+}
+#bulk-all { display: none; } @media (max-width: 760px) { #bulk-all { display: inline-block; } }
+.shelfwrap { overflow-x: clip; }                             /* the covers' lift room ran 6 px past the window (sideways pan) */
+/* while picking, the shelf ends the selection bar's height higher, so the bar never covers its last row; the height is
+   not inherited (a variable on #lib would otherwise re-check every cover) */
+@property --bulk-h { syntax: "*"; inherits: false; }
+.lib.bulkpad { padding-bottom: calc(var(--bulk-h, 50px) + env(safe-area-inset-bottom, 0px)); }
+.chip[aria-pressed="true"] .n { opacity: 1; }
+.nav[aria-current="true"] .n, .nav[aria-current="true"] .ico { color: inherit; }
+/* a field's border about 3:1 against the panel (the plain --line stays for dividers) */
+:root { --field-line: #8f7d66; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --field-line: #8a765f; } }
+:root[data-theme="dark"] { --field-line: #8a765f; }
+input, select, textarea { --line: var(--field-line); }
 body.busy, body.busy button { cursor: progress; }
 table.list tr.editing.bad td:first-child { box-shadow: inset 4px 0 var(--bad); }
 /* pointing at a book lifts it off the shelf, a little larger, with a glint across the cover */
@@ -1174,7 +1210,7 @@ function renderDatabase() {
   const shelf = LIB.shelves.find(s => s.id === st.shelf);
   if (!shelf) { $("v-database").innerHTML = `<p class="empty">No collection.</p>`; return; }
   const prefs = shelfPrefs(shelf), base = visibleItems(), list = sorted(filtered(base), prefs);
-  st.listMode = prefs.layout === "list";
+  st.listMode = prefs.layout === "list"; SHOWN = list;         // the selection bar's All N counts it without filtering again
   // Edit mode ends with the list, or with Select; a lock only ends it when nothing typed would be lost
   if (!st.listMode || (!canEdit() && !hasDrafts())) { st.tableEdit = false; st.drafts = {}; }
   const kind = st.kind, labels = LABEL[kind], active = activeFilters();
@@ -1216,7 +1252,7 @@ function renderDatabase() {
     ${sec ? `<p class="hintline">${sec.kind === "archive" ? "Archived: out of the library, the Visuals and search; nothing is deleted. Select and Unarchive to bring them back."
       : sec.kind === "test" ? "Made-up items to try things on; kept out of the Visuals and search. <code>medialib test-data --remove</code> deletes them all."
       : "A section of your library: its " + noun(kind) + " are here, not on the main shelf."}</p>` : ""}
-    ${st.tableEdit ? `<p class="hintline">Spreadsheet mode: click, shift-click or drag to select cells · Ctrl/Cmd+C copies them, Ctrl/Cmd+V pastes from Excel or Sheets (one value fills the whole selection) · Ctrl/Cmd+D fills down · Delete clears · Ctrl/Cmd+Z undoes the last paste · Enter goes down a row · changed cells are tinted, then Save (or Ctrl/Cmd+Enter).</p>` : ""}
+    ${st.tableEdit ? `<p class="hintline"><span class="wide-only">Spreadsheet mode: click, shift-click or drag to select cells · Ctrl/Cmd+C copies them, Ctrl/Cmd+V pastes from Excel or Sheets (one value fills the whole selection) · Ctrl/Cmd+D fills down · Delete clears · Ctrl/Cmd+Z undoes the last paste · Enter goes down a row · changed cells are tinted, then Save (or Ctrl/Cmd+Enter).</span><span class="narrow-only">Spreadsheet mode: tap a cell to change it, then Save.</span></p>` : ""}
     ${canDrag ? `<p class="hintline">Drag covers to reorder${shelf.kind === "all" ? " your library" : " this collection"}.</p>` : manual && prefs.layout === "grid" && canEdit() && (st.filter !== "all" || st.q || active.length) ? `<p class="hintline">Clear the filter to drag covers into a new order.</p>` : ""}`;
   if (fid && $(fid)) { $(fid).focus({preventScroll: true}); if (caret) try { $(fid).setSelectionRange(...caret); } catch (e) {} }
   const lib = $("lib"), content = $("content"), pane = $("detail"), paneTop = pane.scrollTop, drafts = st.tableEdit ? gridDrafts() : null;
@@ -1436,16 +1472,21 @@ function toggleSel(ids, on) {
   for (const i of ids) want ? st.sel.add(i) : st.sel.delete(i);
 }
 const shownIds = () => filtered(visibleItems()).map(i => i.id);
+let SHOWN = [];
 // (the bar's height goes on the toasts only: a variable or a class on <body> would make the browser re-check every cover)
-const bulkWatch = window.ResizeObserver ? new ResizeObserver(es => { for (const e of es) $("toasts").style.setProperty("--bulk-h", Math.ceil(e.target.offsetHeight) + "px"); }) : null;
+const bulkWatch = window.ResizeObserver ? new ResizeObserver(es => { for (const e of es) for (const el of [$("toasts"), $("lib")]) el?.style.setProperty("--bulk-h", Math.ceil(e.target.offsetHeight) + "px"); }) : null;
 function renderBulk() {
   let bar = $("bulkbar");
   const n = st.sel.size;
-  if (!(st.sec === "database" && canEdit() && !st.tableEdit && n && st.view !== "trash")) { bar?.remove(); closeBulkPop(); $("toasts").classList.remove("above"); return; }
+  if (!(st.sec === "database" && canEdit() && !st.tableEdit && n && st.view !== "trash")) { bar?.remove(); closeBulkPop(); $("toasts").classList.remove("above"); $("lib")?.classList.remove("bulkpad"); return; }
   $("toasts").classList.add("above");
+  const lib = $("lib");                // the shelf ends the bar's height higher (G-48); a new #lib takes the last height measured
+  if (lib) { lib.classList.add("bulkpad"); if (!lib.style.getPropertyValue("--bulk-h")) lib.style.setProperty("--bulk-h", $("toasts").style.getPropertyValue("--bulk-h")); }
   if (!bar) { bar = document.createElement("div"); bar.id = "bulkbar"; bulkWatch?.observe(bar); bar.classList.toggle("behind", sheetOn()); bar.className = "bulkbar"; bar.setAttribute("role", "toolbar"); bar.setAttribute("aria-label", "Actions on the selection"); document.body.append(bar); }
   const archived = st.section && sectionOf(st.section)?.kind === "archive", done = LABEL[st.kind].completed;
+  const all = !st.listMode && SHOWN.length && SHOWN.every(i => st.sel.has(i.id));   // a phone's All (G-14, D84): in the bar, not far along the page bar
   bar.innerHTML = `<b>${n} selected</b>
+    ${st.listMode ? "" : `<button class="btn small" id="bulk-all" title="Select everything shown" ${all ? "disabled" : ""}>All ${SHOWN.length}</button>`}
     <button class="btn small" data-bulk="status">Mark as ${esc(done.toLowerCase())}</button>
     <button class="btn small" data-bulk="move" aria-haspopup="true">Move to section…</button>
     <button class="btn small" data-bulk="${archived ? "unarchive" : "archive"}">${archived ? "Unarchive" : "Archive"}</button>
@@ -1578,14 +1619,14 @@ function listHtml(list, prefs) {
   // fixed layout from the first paint (widths in the header), except in Edit mode before any width was set
   const saved = load("colw-" + st.kind, {}), fixed = !st.tableEdit || Object.keys(saved).length, cks = [];
   const win = !st.tableEdit && list.length > LWIN_MIN;
-  const head = (pick ? `<th data-ck="sel"><input type="checkbox" data-lselall="1" ${all ? "checked" : ""} aria-label="Select all shown"></th>` : "") + listCols(st.kind).map(([c, label, sk]) => sk ? `<th data-ck="${c}" class="${["rating", "pages", "finished"].includes(c) ? "num" : ""}" ${key === sk ? `aria-sort="${desc ? "descending" : "ascending"}"` : ""}><button id="col-${c}" data-col="${sk}">${label}${key === sk ? (desc ? " ↓" : " ↑") : ""}</button>${grip}</th>` : c !== "cover" ? `<th data-ck="${c}"><span class="thl">${label}</span>${grip}</th>` : `<th data-ck="cover"></th>${st.tableEdit ? `<th data-ck="acts"><span class="sr-only">Delete</span></th>` : ""}`).join("");
+  const head = (pick ? `<th data-ck="sel"><label class="lhit"><input type="checkbox" data-lselall="1" ${all ? "checked" : ""} aria-label="Select all shown"></label></th>` : "") + listCols(st.kind).map(([c, label, sk]) => sk ? `<th data-ck="${c}" class="${["rating", "pages", "finished"].includes(c) ? "num" : ""}" ${key === sk ? `aria-sort="${desc ? "descending" : "ascending"}"` : ""}><button id="col-${c}" data-col="${sk}">${label}${key === sk ? (desc ? " ↓" : " ↑") : ""}</button>${grip}</th>` : c !== "cover" ? `<th data-ck="${c}"><span class="thl">${label}</span>${grip}</th>` : `<th data-ck="cover"></th>${st.tableEdit ? `<th data-ck="acts"><span class="sr-only">Delete</span></th>` : ""}`).join("");
   const sized = !fixed ? head : head.replace(/<th data-ck="([a-z]+)"/g, (m, ck) => { const w = saved[ck] ?? COLW[ck] ?? 120; cks.push(w); return `<th data-ck="${ck}" style="width:${w}px"`; });
   LWIN = win ? {list, pick, screen, rowH: LWIN_H, measured: LWIN_H !== 49, from: 0, to: 0, cols: cks.length || 13, index: new Map(list.map((i, k) => [i.id, k]))} : null;
   return `<div class="listbox"><table class="list${fixed ? " sized" : ""}${win ? " win" : ""}"${win ? ` aria-rowcount="${list.length + 1}"` : ""}${fixed ? ` style="width:${cks.reduce((a, b) => a + b, 0)}px"` : ""}><thead><tr>${sized}</tr></thead><tbody>${st.tableEdit ? list.map(rowEditHtml).join("") : win ? `<tr class="lspacer" aria-hidden="true" style="height:${list.length * LWIN.rowH}px"><td colspan="${LWIN.cols}"></td></tr>` : list.map(i => listRowHtml(i, pick, screen)).join("")}</tbody></table></div>`;
 }
 // one row of the list (not in Edit mode)
 const listRowHtml = (i, pick, screen, k) => `<tr data-id="${i.id}" id="r-${i.id}"${k != null ? ` aria-rowindex="${k + 2}"` : ""} aria-current="${st.selected === i.id}"${pick && st.sel.has(i.id) ? ' class="picked"' : ""}>
-    ${pick ? `<td><input type="checkbox" data-lsel="${i.id}" ${st.sel.has(i.id) ? "checked" : ""} aria-label="Select ${esc(i.title)}"></td>` : ""}
+    ${pick ? `<td><label class="lhit"><input type="checkbox" data-lsel="${i.id}" ${st.sel.has(i.id) ? "checked" : ""} aria-label="Select ${esc(i.title)}"></label></td>` : ""}
     <td>${listCover(i)}</td>
     <td class="wrap"><button class="ltitle" data-ltitle="${i.id}" title="Open the details${i.coll ? esc(" · " + gword(i.kind, 2) + ": " + i.coll.name) : ""}"><b>${esc(tt(i))}</b></button></td><td>${esc(i.authors || "—")}</td>
     <td><span class="dot ${i.status}" style="display:inline-block;margin-right:6px"></span>${esc(statusLabel(i.kind, i.status))}</td>
@@ -2479,10 +2520,11 @@ function readingForm(r) {
   const seasons = (d.screen?.seasons || []).map(s => `<option value="${s.number}" ${r?.season === s.number ? "selected" : ""}>${esc(s.number ? "Season " + s.number : s.name)}${s.episodes ? " · " + s.episodes + " ep." : ""}</option>`).join("");
   return `<form class="rform" id="rform" data-rid="${id}">
     <label class="full">State<select id="rf-state">${["completed", "in_progress", "paused", "dropped"].map(s => `<option value="${s}" ${(r?.state || "completed") === s ? "selected" : ""}>${L[s]}</option>`).join("")}</select></label>
-    <label>Started <input id="rf-started" placeholder="YYYY, YYYY-MM or YYYY-MM-DD" value="${esc(partial(r?.started, r?.startedPrecision))}" inputmode="numeric"></label>
-    <label>Finished <input id="rf-ended" placeholder="YYYY, YYYY-MM or YYYY-MM-DD" value="${esc(partial(r?.ended, r?.endedPrecision))}" inputmode="numeric"></label>
-    ${screen ? `${d.kind === "series" ? `<label>Season<select id="rf-season"><option value="">The whole series</option>${seasons}</select></label>
-    <label>Episodes seen <input id="rf-episodes" value="${r?.episodes ?? ""}" inputmode="numeric"></label>` : ""}
+    <label>Started <input id="rf-started" placeholder="YYYY-MM-DD" value="${esc(partial(r?.started, r?.startedPrecision))}" inputmode="numeric"></label>
+    <label>Finished <input id="rf-ended" placeholder="YYYY-MM-DD" value="${esc(partial(r?.ended, r?.endedPrecision))}" inputmode="numeric"></label>
+    <span class="full rf-hint">Dates: YYYY, YYYY-MM or YYYY-MM-DD</span>
+    ${screen ? `${d.kind === "series" ? `<label class="nfull">Season<select id="rf-season"><option value="">The whole series</option>${seasons}</select></label>
+    <label class="nfull">Episodes seen <input id="rf-episodes" value="${r?.episodes ?? ""}" inputmode="numeric"></label>` : ""}
     <label class="${d.kind === "series" ? "full" : ""}">Where<select id="rf-platform"><option value="">—</option>${(LIB.platforms || []).map(([c, l]) => `<option value="${c}" ${r?.platform === c ? "selected" : ""}>${esc(l)}</option>`).join("")}<option value="__new">+ Your own…</option></select>
       <input id="rf-platform-new" hidden placeholder="Where, e.g. Plex" maxlength="60" aria-label="Your own place to watch" style="margin-top:4px"></label>`
     : `<label>Read in<select id="rf-lang">${langOptions(r?.lang)}</select></label>
@@ -2716,11 +2758,12 @@ document.addEventListener("click", async e => {
       render(); toast(ids.length > 1 ? r.done + " moved to the trash" : "Moved to the trash", !!r.errors.length, ok.length ? {label: "Undo", run: undoTrash(ok)} : null); });
     return;
   }
+  if (e.target.matches?.("label.lhit")) return;                 // the browser clicks its check next (G-19)
   const t = e.target.closest("button, [data-id], input[type=checkbox]"); if (!t) return;
   if (st.pending && (/-cancel$|^d-trash-no$|^key-lock$/.test(t.id) || t.dataset.purgecancel)) { st.pending = null; st.unlockMsg = ""; }
   if (t.dataset.scrim) { if (editingNow() && !confirm("Close it and lose what you typed?")) return; closeDetail(); return; }
   if (t.dataset.retry) { if (!LIB.items.length) $("v-database").innerHTML = `<p class="empty">Opening the library…</p>`; refresh(true); return; }
-  if (t.id === "sel-all") { toggleSel(shownIds(), true); selChanged(); return; }
+  if (t.id === "sel-all" || t.id === "bulk-all") { toggleSel(shownIds(), true); selChanged(); return; }
   if (t.id === "sel-none") { st.sel.clear(); selChanged(); return; }
   if (t.dataset.lsel) { toggleSel([t.dataset.lsel], t.checked); selChanged(); return; }
   if (t.dataset.lselall) { toggleSel(shownIds(), t.checked); selChanged(); return; }
