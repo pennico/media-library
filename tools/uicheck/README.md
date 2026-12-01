@@ -1,7 +1,7 @@
 # Browser checks
 
 The console's behaviour and speed, checked in headless Chromium against a copy
-of the development database. `tests/` checks the server and the database; these
+of the development database, or of a made-up library (`--made-up`). `tests/` checks the server and the database; these
 check what only a browser shows: the shelf, selection, the spreadsheet mode,
 the keyboard, the phone sheet, the cached library, and how long clicks take.
 
@@ -21,7 +21,7 @@ the keyboard, the phone sheet, the cached library, and how long clicks take.
 | `checks/joplin-lists.js` | D73: the Sync page's Joplin lists (lines left with why and candidates, added items, a failed client run, a conflict copy, 375 px) |
 | `checks/series.js` | D76-D81: Create series… on a selection (the name asked, the order shown, a move named), Undo; one card; the series' panel (order ⤒ ↑ ↓, remove, rename, delete, each with Undo); a book's "Book 2 of 3" and strip; Add to / Remove from series; ‹ › counting the card once; the page view; the list layout; a section; filter box and search; the trash keeping a place; Movies' film collection; an older kept library; 375 px; locked |
 | `checks/series-suggest.js` | D83-D87: Fill missing suggests a series (never applies it); a book's panel: Create series at once and with a list to tick (kept through a redraw), Add to your series by its number, Not this series, each with Undo; the bar's Suggest series and its review list (yours first, by number, untick, Undo); a failing lookup stops the run; Movies; 375 px; locked. Its books are made up; Open Library answers from `recorded/` |
-| `checks/perf.js` | click timings (not pass/fail): `run.py --perf 10 4` clones the library 10x and slows the CPU 4x; `SERIES=3` first makes book series of every three books by one author (each clone its own) and times opening one |
+| `checks/perf.js` | click timings with budgets: `run.py --perf 10 4` clones the library 10x and slows the CPU 4x, times each click three times on Books and on Movies (film collections folded), and fails when a step's median misses its budget (below); `SERIES=3` first makes book series of every three books by one author (each clone its own) and times opening one |
 
 ## Running
 
@@ -30,6 +30,8 @@ python3 tools/devdb.py start                  # the dev database, with a library
 cd tools/uicheck && npm install && npx playwright install chromium && cd -
 .venv/bin/python tools/uicheck/run.py         # every check; or name some: run.py shelf keyboard
 .venv/bin/python tools/uicheck/run.py --perf 10 4
+.venv/bin/python tools/uicheck/run.py --made-up shelf keyboard   # on a made-up library instead
+.venv/bin/python tools/uicheck/run.py --smoke # the smoke subset on a made-up library
 ```
 
 Lookups never reach the network: `run.py` points the console at `recorded/`
@@ -38,7 +40,88 @@ is an error in the page. Nothing may be connected to the template database while
 copy needs it alone): stop a dev console on it first. Each script gets its own copy of the dev database (`--template`, default
 `medialib`) with the test items, its own console on a free port and a
 throw-away password; the copy is dropped afterwards. The covers come from
-`media/` (thumbnails missing there are made on the way).
+`media/` (or `--media`; thumbnails missing there are made on the way).
+
+## A made-up library
+
+`--made-up` (and `--smoke`) first builds a library of its own on the dev
+cluster, with no real data in it: `madeup.py` bootstraps and migrates a new
+database as production does, then adds about 50 books (several authors, read /
+reading / to read / paused / abandoned, re-reads and two reads in one year, five
+languages, two book series), 18 movies (a TMDB-style film collection and one of
+the owner's), 6 TV series with seasons and season watches (one with seasons
+left), a section, the Archive, a collection of books and one of movies, and
+covers drawn with Pillow (a coloured rectangle with the title). Every name is
+invented. The items go in through the console's own write functions
+(`medialib.web.writes`), so the database's rules and the audit hold. Its Books
+are sorted by Date read and its Movies kept as a list, as a real library may be:
+the checks must not assume otherwise. Each check then gets a copy of it (plus
+`medialib test-data`, as on the dev library); the database and its covers (a
+temporary folder) go again at the end.
+
+To keep one (for screenshots, or to try a check by hand):
+
+```bash
+.venv/bin/python tools/uicheck/madeup.py --create madeup_shots --media out/madeup-media
+.venv/bin/python tools/uicheck/run.py --template madeup_shots --media out/madeup-media shelf
+.venv/bin/python tools/uicheck/madeup.py --drop madeup_shots   # then remove out/madeup-media by hand
+```
+
+`--media` must be a folder of its own (`out/` is git-ignored; in CI,
+`.ci-media/`), never the library's `media/`.
+
+## The smoke subset (CI)
+
+`run.py --smoke` runs `SMOKE` in `run.py` on a made-up library: shelf,
+keyboard, panel-bottom, full-page, series, panel-nav, reopen, regressions,
+collection-edit and spreadsheet. They pass on any library and wait for what
+the page shows, so they can run in a public CI on made-up data only (nothing of
+the owner's library leaves the machine). The rest stay a by-hand run before a
+release, on the dev library and on `--made-up`: release-1.0 and
+release-1.0-fixes time the cover's flight and the offline copy with fixed waits
+(flaky on a slow shared runner), titles-random tests a random order,
+series-suggest, joplin-lists and topbar-collection answer from recorded or
+mocked data that a CI run adds little to, and perf measures speed (below). All
+of them pass on `--made-up` as well.
+
+## Writing a check that runs on any library
+
+The dev library, the owner's and the made-up one differ in size, sort order,
+layout and content, so a check finds what it needs instead of assuming it:
+
+- a book series or film collection is one card (`.book.group`, id `c:<id>`):
+  count cards through `foldCollections()`, pick cards of one item
+  (`#grid > .book:not(.group)`), select them with `[id="b-…"]`, and compare
+  addresses decoded (`decodeURIComponent(location.hash)`);
+- a shelf may be kept as a list or sorted by any key: switch to the grid where
+  cards are checked, and set the sort the check relies on;
+- a list over 150 rows draws only the rows near the screen (`LWIN`): scroll to
+  the row or narrow the list with the filter box first; clone the library until
+  it is long enough when the windowed list itself is checked;
+- not every item has a cover: take cards whose picture loaded, and skip (`SKIP
+  …`) with a note when there are none;
+- when exact values matter, make the items in the check (`api.addManual`, with
+  invented titles) and read the server by id;
+- wait for what the page should show (`waitForFunction`, `waitForSelector`),
+  not for a fixed time.
+
+`helpers.js` has the common ones (`toGrid`, `plainCards`, `card`,
+`shownCards`, `cloneLibrary`, `toRow`, `coveredCards`).
+
+## Timing budgets (perf)
+
+Each step's median main-thread time (of three) must stay within two budgets:
+a multiple of the same run's full redraw of the grid ("layout grid": every
+card built again; for example a pick at most 0.8x it, opening the panel 10x),
+with a floor of THROTTLE x 50 ms for a small library, and a ceiling of
+THROTTLE x (150 ms + 1.2 ms per card) for every step, the redraw included.
+Measured on 3 shared CPUs at `--perf 10 4`, the steps used at most about half
+of their multiple and under a quarter of the ceiling, so a busy machine
+does not fail the run but a pick that redraws the whole shelf does (it costs
+about one full redraw). Change the `RATIO` table in `checks/perf.js` when a step
+is meant to do more.
+
+## Chromium without root
 
 In a container without Chromium's system libraries (no root), unpack them
 instead: `apt-get download` the packages Playwright lists, `dpkg-deb -x` them

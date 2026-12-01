@@ -2,6 +2,7 @@
 // page bar on a wide screen (also with active filters making the bar taller, and with the page scrolled), and the phone
 // sheet fits in the window.
 const { chromium } = require('playwright');
+const { toGrid, plainCards, card } = require('../helpers');
 const BASE = process.env.ML_BASE || 'http://127.0.0.1:8199/', PW = process.env.ML_PW || 'pw-bench';
 let fails = 0; const ok = (c, m) => { if (!c) fails++; console.log(c ? 'PASS' : 'FAIL', m); };
 (async () => {
@@ -10,8 +11,8 @@ let fails = 0; const ok = (c, m) => { if (!c) fails++; console.log(c ? 'PASS' : 
   const p = await ctx.newPage(); const errs = []; p.on('pageerror', e => errs.push(e.message));
   await p.goto(BASE); await p.waitForFunction(() => LIB.shelves.length && document.querySelector('#kinds [aria-current=true]'));
   await p.evaluate(async pw => { const r = await api.unlock(pw); SESSION.unlockedUntil = r.expiresAt; render(); }, PW);
-  await p.click('#kind-book'); await p.click('#lay-grid');
-  const ids = await p.evaluate(() => [...document.querySelectorAll('#grid > .book')].map(e => e.dataset.id));
+  await p.click('#kind-book'); await toGrid(p);
+  const ids = await plainCards(p);                      // a book's panel (a series' card opens the series' panel)
   const bottom = async label => {
     await p.waitForSelector('#d-trash');
     const r = await p.evaluate(() => { const d = document.getElementById('detail'); d.scrollTop = d.scrollHeight;
@@ -20,7 +21,7 @@ let fails = 0; const ok = (c, m) => { if (!c) fails++; console.log(c ? 'PASS' : 
     await p.waitForTimeout(50);
     ok(r.panel <= r.vh && r.trash <= r.vh, `${label}: the panel ends in the window and Move to trash can be reached ${JSON.stringify(r)}`);
   };
-  await p.click('#b-' + ids[0]); await p.waitForFunction(i => st.detail && st.detail.id === i, ids[0]);
+  await p.click(card(ids[0])); await p.waitForFunction(i => st.detail && st.detail.id === i, ids[0]);
   await bottom('wide screen, page at its top');
   await p.evaluate(() => scrollTo(0, 2000)); await p.waitForTimeout(150);
   await bottom('wide screen, page scrolled (the page bar stuck)');

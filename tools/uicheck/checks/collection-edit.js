@@ -18,7 +18,10 @@ let fails = 0; const ok = (c, m) => { if (!c) fails++; console.log(c ? 'PASS' : 
   ok(true, 'an empty collection offers to add books');
   await p.click('#coll-add-first'); await p.waitForSelector('#ce-q');
   ok(await p.evaluate(() => document.activeElement?.id === 'ce-q'), 'the editor opens with the search box focused');
-  const books = await p.evaluate(() => LIB.items.filter(i => i.kind === 'book' && !hiddenItem(i)).slice(0, 4).map(i => ({id: i.id, title: tt(i)})));
+  // four books in no series (a series' books fold into one card on the collection's shelf too) whose titles are not part
+  // of another book's (the search's first result is then the book itself)
+  const books = await p.evaluate(() => { const all = LIB.items.filter(i => i.kind === 'book' && !hiddenItem(i)), low = all.map(i => tt(i).toLowerCase());
+    return all.filter((i, k) => !i.coll && !low.some((t, m) => m !== k && t.includes(low[k]))).slice(0, 4).map(i => ({id: i.id, title: tt(i)})); });
   const [A, B, C, D] = books;
   const order = () => p.evaluate(s => LIB.shelves.find(x => x.id === s).items.join(','), sid);
   const server = () => p.evaluate(async s => (await api.library()).shelves.find(x => x.id === s).items.join(','), sid);
