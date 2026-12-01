@@ -960,6 +960,7 @@ function keepCopySoon() {
 }
 let BOOT_ITEM = decodeURIComponent((location.hash.match(/^#(?:item|page)=(.+)$/) || [])[1] || "");   // a link or reload into a book
 let BOOT_FULL = /^#page=/.test(location.hash);                                                          // ... as a page (D72)
+let BOOT_DRAFTS = true;                                    // rows typed before a reload come back once (G-50)                                                          // ... as a page (D72)
 async function refresh(keepDetail) {
   const early = window.ML_EARLY; window.ML_EARLY = null;                // the first time: the head's request (G-73)
   const live = Promise.all([api.session(), api.library(early)]);       // the server first; the kept copy meanwhile
@@ -985,6 +986,7 @@ async function refresh(keepDetail) {
       if (BOOT_FULL) fullOpen(); }
     BOOT_FULL = false;
   }
+  if (BOOT_DRAFTS) { BOOT_DRAFTS = false; restoreDrafts(); }       // once: rows typed before a reload (G-50)
 }
 // the shelf an item is on, as a search hit puts it (its kind, its section, no filter that hides it); false if gone
 function showItem(id) {
@@ -1898,6 +1900,25 @@ function gridDrafts() {
   return d;
 }
 const hasDrafts = () => st.tableEdit && (!!document.querySelector("table.list td.dirty") || Object.keys(st.drafts || {}).length > 0);
+// G-50: typed Edit rows, or text changed in the panel's open form, ask before the page goes (a reload, a closed tab;
+// Safari on the Mac asks, on iOS mostly not), and the typed rows are kept for this tab, so a reload brings them back
+const fieldChanged = f => f.type === "checkbox" || f.type === "radio" ? f.checked !== f.defaultChecked
+  : f.tagName === "SELECT" ? (f.multiple ? [...f.options].some(o => o.selected !== o.defaultSelected)
+    : f.selectedIndex !== Math.max(0, [...f.options].findIndex(o => o.defaultSelected))) : f.value !== f.defaultValue;
+const panelTyped = () => !!(st.editing || st.readingEdit || st.editReview || st.findEdit)
+  && [...($("detail")?.querySelectorAll("input, textarea, select") || [])].some(fieldChanged);
+function keepDrafts() {
+  try { if (hasDrafts()) sessionStorage.setItem("ml-drafts", JSON.stringify({kind: st.kind, drafts: gridDrafts()})); else sessionStorage.removeItem("ml-drafts"); } catch (e) {}
+}
+addEventListener("beforeunload", e => { keepDrafts(); if (hasDrafts() || panelTyped()) { e.preventDefault(); e.returnValue = ""; } });
+addEventListener("pagehide", keepDrafts);
+document.addEventListener("visibilitychange", () => { if (document.hidden) keepDrafts(); });
+function restoreDrafts() {
+  let k = null; try { k = JSON.parse(sessionStorage.getItem("ml-drafts") || "null"); sessionStorage.removeItem("ml-drafts"); } catch (e) {}
+  if (!k || !Object.keys(k.drafts || {}).length || st.sec !== "database" || st.kind !== k.kind || !st.listMode || st.tableEdit) return;
+  st.tableEdit = true; st.rowCats = {}; st.drafts = k.drafts; renderDatabase();
+  toast("The rows you typed before the page reloaded are back: Save or Cancel them");
+}
 function gridRestore(d) {
   for (const tr of grows()) { const x = d[tr.dataset.id]; if (x) for (const c in x) { gput(tr, c, x[c]); gmark(tr, c); } }
 }
