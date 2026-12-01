@@ -774,8 +774,16 @@ function toast(msg, bad, action) {
   run();
 }
 const lastToast = () => $("toasts").lastElementChild?.firstChild?.textContent || "";
-function fmtDate(d, p) { if (!d) return ""; return p === "year" ? d.slice(0, 4) : p === "month" ? d.slice(0, 7) : d; }
-function partial(d, p) { return d ? fmtDate(d, p) : ""; }
+// Dates (G-65): one full form, "5 Mar 2015" / "Mar 2015" / "2015" as precise as recorded, and one short form, "5 Mar",
+// with the year when it is not this one; times in the browser's zone. Form fields keep yyyy-mm-dd (partial).
+const isoPart = (d, p) => p === "year" ? d.slice(0, 4) : p === "month" ? d.slice(0, 7) : d.slice(0, 10);
+function fmtDate(d, p) { return d ? fmtKey(isoPart(String(d), p)) : ""; }
+function fmtShort(iso) { const d = new Date(iso); return d.getDate() + " " + MONTHS[d.getMonth()] + (d.getFullYear() === new Date().getFullYear() ? "" : " " + d.getFullYear()); }
+function fmtStamp(iso) { const d = new Date(iso); return fmtKey(localDay(d)) + ", " + String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"); }
+function partial(d, p) { return d ? isoPart(String(d), p) : ""; }
+// a day in the browser's zone; a reading or watch can't start or end after today (G-17)
+const localDay = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const futureDate = t => !!t && t > localDay().slice(0, t.length);
 
 document.addEventListener("error", e => {
   const img = e.target; if (img.tagName !== "IMG" || !img.closest(".cov, .lcov")) return;
@@ -1554,7 +1562,7 @@ async function renderTrash() {
   const v = $("v-database");
   if (!st.trash) { v.innerHTML = `<p class="empty">Loading…</p>`; try { st.trash = await api.trash(); } catch (e) { v.innerHTML = `<p class="empty">${esc(e.message)}</p>`; return; } }
   const T = st.trash, edit = canEdit();
-  const day = iso => new Date(iso).toLocaleDateString("en-GB", {day: "numeric", month: "short"});
+  const day = fmtShort;
   v.innerHTML = `<div class="toolbar"><h2>Trash</h2><span class="muted" style="font-size:13px">Deleted books stay here ${T.days} days, then go for good with their files.</span></div>
     ${T.items.length ? `<div class="card">${T.items.map(i => `<div class="trashrow" id="tr-${i.id}">
       ${coverSrc(i.cover) ? `<img src="${smallCover(coverSrc(i.cover))}" alt="">` : `<span class="noimg"></span>`}
@@ -2454,7 +2462,7 @@ function renderDetailNow() {
       <p class="muted" id="fl-progress" style="font-size:12.5px;margin:6px 0 0" hidden></p>
       <input type="file" id="fl-file" accept=".epub,application/epub+zip" hidden></div>` : ""}
     <div class="d-sec"><h3>Identifiers</h3><div class="ids">${d.ids.map(x => x.url ? `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.p.replace(/_/g, " "))} ${esc(x.v)}</a>` : `<span>${esc(x.p.replace(/_/g, " "))} ${esc(x.v)}</span>`).join("") || `<span class="muted">none</span>`}</div></div>
-    <div class="d-sec"><details class="more"><summary>History (${d.history.length})</summary><div class="hist" style="margin-top:8px">${historyHtml(d.history)}</div></details></div>
+    <div class="d-sec"><details class="more"><summary>History (${d.history.length})</summary><div class="hist" style="margin-top:8px">${historyHtml(d.history, d.kind)}</div></details></div>
     ${edit ? `<div class="d-sec">${st.confirmTrash ? `<div class="confirm">Move to the trash? It stays there 30 days. <button class="btn small danger" id="d-trash-yes">Move to trash</button><button class="btn small" id="d-trash-no">Cancel</button></div>`
       : `<button class="btn small danger" id="d-trash">Move to trash</button>`}</div>` : ""}</div>`;
 }
@@ -2524,7 +2532,7 @@ function screenDetailsHtml(d) {
     ${row("Country", esc((x.countries || []).map(countryName).join(", ")), tag("origin_countries"))}
     ${d.genreList.length ? `<dt>Genres</dt><dd class="tags">${d.genreList.map(g => `<span class="tag genre">${esc(g)}</span>`).join("")}</dd>` : ""}
     ${d.tagList.length ? `<dt>Tags</dt><dd class="tags">${d.tagList.map(g => `<span class="tag">${esc(g)}</span>`).join("")}</dd>` : ""}
-    ${row("Added", esc(d.added))}
+    ${row("Added", esc(fmtDate(d.added)))}
   </dl>${it.description ? `<details class="more" style="margin-top:8px"><summary>Overview</summary><p class="desc">${esc(it.description)}</p></details>` : ""}`;
 }
 // an item of a group (a book of a series, a film of a collection): the group's other items under its head, with
@@ -2601,7 +2609,7 @@ function detailsHtml(d) {
     ${e?.format ? row("Format", esc(FORMATS.find(f => f[0] === e.format)?.[1] || e.format), "edition", "format") : ""}
     ${d.genreList.length ? `<dt>Genres</dt><dd class="tags">${d.genreList.map(g => `<span class="tag genre">${esc(g)}</span>`).join("")}</dd>` : ""}
     ${d.tagList.length ? `<dt>Tags</dt><dd class="tags">${d.tagList.map(g => `<span class="tag">${esc(g)}</span>`).join("")}</dd>` : ""}
-    ${row("Added", esc(d.added))}
+    ${row("Added", esc(fmtDate(d.added)))}
     ${d.otherEditions.length ? `<dt>Other editions</dt><dd>${d.otherEditions.map(o => esc(o.title) + (o.pages ? `, ${o.pages} p.` : "") + (o.published ? `, ${o.published}` : "")).join("<br>")}</dd>` : ""}
   </dl>${(e?.description || it.description) ? `<details class="more" style="margin-top:8px"><summary>Description</summary><p class="desc">${esc(e?.description || it.description)}</p></details>` : ""}`;
 }
@@ -2635,14 +2643,18 @@ function editForm(d) {
     <div class="row-actions full"><button type="button" class="btn small" id="ef-cancel">Cancel</button><button type="submit" class="btn small primary">Save details</button></div>
   </form>`;
 }
-function historyHtml(h) {
+function historyHtml(h, kind) {
   if (!h.length) return `<span class="muted">No changes recorded.</span>`;
-  const show = v => v == null || v === "" ? "—" : typeof v === "object" ? JSON.stringify(v) : String(v).length > 60 ? String(v).slice(0, 60) + "…" : String(v);
+  // in words (G-52): statuses as labelled, formats and places by name, stamps and dates in the browser's zone
+  const word = (k, v) => k === "status" || k === "state" ? statusLabel(kind, v) : k === "format" || k === "medium" ? FORMATS.find(f => f[0] === v)?.[1] || v
+    : k === "platform" ? platformName(v) : k === "source" ? SRC[v] || v : /_at$/.test(k) && !isNaN(Date.parse(v)) ? fmtStamp(v)
+    : /_on$/.test(k) && /^\d{4}-\d{2}-\d{2}$/.test(v) ? fmtDate(v) : v;
+  const show = (k, v) => v == null || v === "" ? "—" : typeof v === "object" ? JSON.stringify(v) : (s => s.length > 60 ? s.slice(0, 60) + "…" : s)(String(word(k, v)));
   return h.map(x => {
     const who = x.client?.startsWith("console:") ? "you" : x.imported ? "importer" : x.client?.startsWith("joplin:") ? "your Joplin note"
       : x.client?.startsWith("kosync:") ? "Readest (" + x.client.slice(7) + ")" : x.client;
-    const what = x.op === "I" ? `Added ${x.what}` : x.op === "D" ? `Removed ${x.what}` : Object.entries(x.changes).map(([k, [a, b]]) => `${k.replace(/_/g, " ")}: ${show(a)} → ${show(b)}`).join("; ") || `Changed ${x.what}`;
-    return `<div><span class="when">${esc((x.at || "").slice(0, 16).replace("T", " "))} · ${esc(who)}${x.source ? " · from " + esc(SRC[x.source] || x.source) : ""}${x.external ? " (Yamtrack history)" : ""}</span><br>${esc(what)}</div>`;
+    const what = x.op === "I" ? `Added ${x.what}` : x.op === "D" ? `Removed ${x.what}` : Object.entries(x.changes).map(([k, [a, b]]) => `${k.replace(/_/g, " ")}: ${show(k, a)} → ${show(k, b)}`).join("; ") || `Changed ${x.what}`;
+    return `<div><span class="when">${esc(x.at ? fmtStamp(x.at) : "")} · ${esc(who)}${x.source ? " · from " + esc(SRC[x.source] || x.source) : ""}${x.external ? " (Yamtrack history)" : ""}</span><br>${esc(what)}</div>`;
   }).join("");
 }
 
@@ -4048,7 +4060,7 @@ function when(iso) {
   if (!iso) return "";
   const d = new Date(iso), mins = Math.round((Date.now() - d) / 60000);
   if (mins < 1) return "just now"; if (mins < 60) return mins + " min ago"; if (mins < 24 * 60) return Math.round(mins / 60) + " h ago";
-  return d.toLocaleDateString("en-GB", {day: "numeric", month: "short", year: d.getFullYear() === new Date().getFullYear() ? undefined : "numeric"});
+  return fmtShort(d);
 }
 function renderSync() {
   const v = $("v-sync"), R = READING;
