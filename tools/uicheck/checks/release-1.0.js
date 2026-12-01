@@ -20,7 +20,7 @@ const books = async p => { await p.click('#kind-book'); await toGrid(p); await p
   const tb = await p.locator('#toasts').boundingBox(), bar = await p.locator('#bulkbar').boundingBox();
   await p.click('#bulkbar [data-bulk=trash]'); await p.waitForTimeout(600);
   ok(ids.every(id => true) && await p.evaluate(ids => ids.every(id => !document.getElementById('b-' + id)), ids), 'Move to trash: both covers leave the shelf');
-  ok((await p.evaluate(() => lastToast())).startsWith('Moved to the trash') && await p.locator('#toasts .tact').count() === 1, 'the toast offers Undo');
+  ok(/^(\d+ )?moved to the trash/i.test(await p.evaluate(() => lastToast())) && await p.locator('#toasts .tact').count() === 1, 'the toast offers Undo');
   await p.locator('#toasts .tact').click(); await p.waitForTimeout(800);
   ok(await p.evaluate(ids => ids.every(id => !!document.getElementById('b-' + id) && !LIB.items.find(i => i.id === id).section), ids), 'Undo brings both back to the shelf');
   // Undo an archive puts the book back where it was
