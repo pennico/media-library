@@ -3,6 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<script>
+// G-73: the library is asked for now, not only once the long script at the end has been read and run; refresh()
+// takes this answer. (The preview page leaves this script out and answers from the data it carries.)
+window.ML_EARLY = fetch("api/library", {credentials: "same-origin"}); window.ML_EARLY.catch(() => {});
+</script>
 <title>Media Library</title>
 <link rel="icon" type="image/svg+xml" href="/icon.svg">
 <link rel="icon" type="image/png" sizes="32x32" href="/icon-32.png">
@@ -811,8 +816,8 @@ document.addEventListener("visibilitychange", async () => {
 addEventListener("online", () => { if (BADCOV.size) { BADCOV.clear(); CARDS.clear(); if (st.sec === "database") renderDatabase(); } });
 // ------------------------------------------------------------------- api
 // the server out of reach (Tailscale off, the phone offline) is the usual failure on this tailnet-only console
-async function reach(path, opts) {
-  try { return await fetch(path, opts); } catch (e) { throw new Error("Can't reach the library server. Is Tailscale on?"); }
+async function reach(path, opts, early) {
+  try { return await (early || fetch(path, opts)); } catch (e) { throw new Error("Can't reach the library server. Is Tailscale on?"); }
 }
 const JSON_POST = (method, body) => ({method, headers: {"Content-Type": "application/json", "X-Console-Action": "1"}, body: JSON.stringify(body || {})});
 const serverApi = {
@@ -824,11 +829,12 @@ const serverApi = {
   },
   session() { return this.get("api/session"); },
   // the library: its ETag is kept (to tell a changed library), and a copy goes to the browser's cache for the next visit
-  async library() {
-    const r = await reach("api/library", {credentials: "same-origin"}), j = await r.clone().json().catch(() => ({}));
+  // (again when it changed, or now and then for its time); early: the request the page's head already made (G-73)
+  async library(early) {
+    const r = await reach("api/library", {credentials: "same-origin"}, early), j = await r.clone().json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error || "HTTP " + r.status);
     LIB_ETAG = r.headers.get("ETag");
-    if (window.caches) caches.open(LIBCACHE).then(c => c.put("api/library", r)).catch(() => {});
+    if (LIB_ETAG !== COPY.etag || Date.now() - COPY.at > 10 * 60e3) keepCopy(r.body, LIB_ETAG);
     return j;
   }, stats() { return this.get("api/stats"); },
   detail(id) { return this.get("api/items/" + id); },
@@ -916,16 +922,35 @@ const canEdit = () => PREVIEW ? true : !!(SESSION.owner && SESSION.unlockedUntil
 // ------------------------------------------------------------- loading
 // A return visit draws the library kept from the last one at once (read-only until the server answers, then the
 // server's copy replaces it); without the server, that copy stays, marked offline.
-const LIBCACHE = "ml-library-v1";
+// G-72: the copy says which shape of the library wrote it (LIBCOPY_V: raise it when /api/library changes shape) and
+// when; a copy of another shape is not used (an older one drew an empty list offline). Rows merged in later are
+// written into it too (keepCopySoon, after a pause), and the offline line says how old it is.
+const LIBCACHE = "ml-library-v1", LIBCOPY_V = "2", COPY = {etag: null, at: 0, kept: 0, t: 0, wait: 2000};
 let LIB_ETAG = null, OFFLINE_COPY = false;
 async function cachedLibrary() {
   if (PREVIEW || !window.caches) return null;
-  try { const r = await (await caches.open(LIBCACHE)).match("api/library"); return r ? await r.json() : null; } catch (e) { return null; }
+  try {
+    const r = await (await caches.open(LIBCACHE)).match("api/library");
+    if (!r || r.headers.get("X-ML-Copy") !== LIBCOPY_V) return null;
+    const j = await r.json(); if (!Array.isArray(j?.items) || !Array.isArray(j.shelves)) return null;
+    COPY.kept = +r.headers.get("X-ML-At") || 0; return j;
+  } catch (e) { return null; }
+}
+function keepCopy(body, etag) {
+  if (PREVIEW || !window.caches) return;
+  COPY.etag = etag; COPY.at = Date.now();
+  const h = {"Content-Type": "application/json", "X-ML-Copy": LIBCOPY_V, "X-ML-At": String(COPY.at)};
+  caches.open(LIBCACHE).then(c => c.put("api/library", new Response(body, {headers: h}))).catch(() => {});
+}
+function keepCopySoon() {
+  if (PREVIEW || OFFLINE_COPY) return;
+  clearTimeout(COPY.t); COPY.t = setTimeout(() => { if (!OFFLINE_COPY) keepCopy(JSON.stringify(LIB), null); }, COPY.wait);
 }
 let BOOT_ITEM = decodeURIComponent((location.hash.match(/^#(?:item|page)=(.+)$/) || [])[1] || "");   // a link or reload into a book
 let BOOT_FULL = /^#page=/.test(location.hash);                                                          // ... as a page (D72)
 async function refresh(keepDetail) {
-  const live = Promise.all([api.session(), api.library()]);            // the server first; the kept copy meanwhile
+  const early = window.ML_EARLY; window.ML_EARLY = null;                // the first time: the head's request (G-73)
+  const live = Promise.all([api.session(), api.library(early)]);       // the server first; the kept copy meanwhile
   let settled = false; live.then(() => { settled = true; }, () => { settled = true; });
   const useCopy = c => { LIB = c; OFFLINE_COPY = true; settleShelf(); };
   const copy = LIB.items.length ? null : await cachedLibrary(), good = !!(copy?.items && copy.shelves);
@@ -2681,7 +2706,7 @@ function runPending() {
 // rows saved or refreshed by the server go into the page's copy of the library (no full reload)
 let LIBREV = 0;                 // bumped by every local change to LIB's rows (a tab-return copy must not undo one)
 function mergeRows(r) {
-  LIBREV++;
+  LIBREV++; keepCopySoon();
   const at = new Map(LIB.items.map((x, k) => [x.id, k]));
   for (const it of r.items || []) { if (at.has(it.id)) LIB.items[at.get(it.id)] = it; else LIB.items.push(it); }
   if (r.categories) LIB.categories = r.categories;
@@ -3610,7 +3635,7 @@ function renderKeybarNow() {
   const bar = $("keybar");
   if (PREVIEW) { bar.innerHTML = `<span class="pill warn" title="This page runs in your browser only. On the server every edit is saved and audited.">Preview · edits stay in this browser</span><button class="btn small" id="preview-reset">Reset</button>`; return; }
   if (SESSION.connecting) { bar.innerHTML = `<span class="muted">Connecting…</span>`; return; }
-  if (SESSION.offline) { bar.innerHTML = `<span class="muted" title="${esc(SESSION.error || "")}">Offline · the last copy</span><button class="btn small" data-retry="1">Try again</button>`; return; }
+  if (SESSION.offline) { bar.innerHTML = `<span class="muted" title="${esc(SESSION.error || "")}">Offline · the last copy${COPY.kept ? ", saved " + when(new Date(COPY.kept).toISOString()) : ""}</span><button class="btn small" data-retry="1">Try again</button>`; return; }
   if (!SESSION.owner) { bar.innerHTML = `<span class="muted">Read-only${SESSION.login ? " for " + esc(SESSION.login) : ""}: editing needs the owner's Tailscale login.</span>`; return; }
   if (canEdit()) {
     const mins = Math.max(1, Math.round((SESSION.unlockedUntil * 1000 - Date.now()) / 60000));
