@@ -310,6 +310,9 @@ textarea { min-height: 110px; resize: vertical; }
 .form label { color: var(--muted); }
 .form .full { grid-column: 1 / -1; }
 .row-actions { display: flex; gap: 6px; justify-content: flex-end; margin-top: 8px; flex-wrap: wrap; align-items: center; }
+/* G-66: a destructive button on a row of its own, under the choice; Edit all's count on its own line on a phone, so Cancel and Apply stay side by side */
+.row-actions.danger-row { justify-content: flex-start; margin-top: 14px; }
+@media (max-width: 520px) { #ea-count { flex-basis: 100%; } }
 .err { color: var(--bad); font-size: 12.5px; }
 .reading { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
 .reading:last-child { border-bottom: 0; }
@@ -791,6 +794,8 @@ function save(key, v) { try { localStorage.setItem("ml-" + key, JSON.stringify(v
 const langName = c => c ? (LIB.languages[c] || c) : "";
 // Messages stack at the bottom (three at most, above the selection bar): each can be dismissed, stays while pointed
 // at, and can carry an action (Undo). Errors stay longer. Screen readers get them through the live regions.
+// A later message pushes out the oldest plain one, never one with an action (G-64: an Undo stays its 8 s; with more
+// than three of those the oldest goes), and a message that states a consequence ("…: …") stays as long as one with an action.
 function toast(msg, bad, action) {
   const live = $(bad ? "alertlive" : "live"), said = action ? `${msg}. ${action.label}: in the message at the bottom.` : msg;
   live.textContent = ""; setTimeout(() => { live.textContent = said; }, 30);
@@ -798,8 +803,11 @@ function toast(msg, bad, action) {
   el.className = "toast" + (bad ? " bad" : "");
   el.innerHTML = `<span class="tmsg" aria-hidden="true"></span>${action ? `<button class="tact">${esc(action.label)}</button>` : ""}<button class="tx" aria-label="Dismiss" title="Dismiss">✕</button>`;
   el.firstChild.textContent = msg;
-  box.append(el); while (box.children.length > 3) box.firstElementChild.remove();
-  let left = bad ? 10000 : action ? 8000 : 2600, t0 = 0, timer = 0;
+  box.append(el);
+  const plain = [...box.children].filter(x => x !== el && !x.querySelector(".tact")), acts = [...box.children].filter(x => x.querySelector(".tact"));
+  while (box.children.length > 3 && plain.length) plain.shift().remove();
+  while (acts.length > 3) acts.shift().remove();
+  let left = bad ? 10000 : action || /: |\. ./.test(msg) ? 8000 : 2600, t0 = 0, timer = 0;
   const run = () => { t0 = Date.now(); timer = setTimeout(() => el.remove(), left); };
   const pause = () => { clearTimeout(timer); left = Math.max(1500, left - (Date.now() - t0)); };
   const resume = () => { if (!el.matches(":hover") && !el.contains(document.activeElement)) run(); };
@@ -1240,7 +1248,7 @@ function renderDatabase() {
         ${prefs.layout === "grid" ? `<span class="segsmall" role="group" aria-label="Cover size">${["s", "m", "l"].map(s => `<button id="size-${s}" data-size="${s}" aria-pressed="${prefs.size === s}">${s.toUpperCase()}</button>`).join("")}</span>` : ""}
         <span class="segsmall" role="group" aria-label="Layout"><button id="lay-grid" data-layout="grid" aria-pressed="${prefs.layout === "grid"}">Grid</button><button id="lay-list" data-layout="list" aria-pressed="${prefs.layout === "list"}">List</button></span>
         ${shelf.kind === "manual" && !sec && canEdit() ? `<button class="btn small" id="shelf-menu" aria-expanded="${st.selected === "__coll"}" title="Add ${noun(kind)}, remove them, change their order, rename">Edit collection</button>` : ""}
-        ${sec && sec.kind === "manual" && canEdit() ? `<button class="btn small" id="section-menu">Section…</button>` : ""}
+        ${sec && sec.kind === "manual" && canEdit() ? `<button class="btn small" id="section-menu" title="Rename it or delete it">Edit section</button>` : ""}
         ${canEdit() || st.tableEdit ? (st.tableEdit ? `<button class="btn small primary" id="tbl-save" title="Save the rows you changed">Save</button><button class="btn small" id="tbl-paste" title="Paste cells copied from Excel or Sheets at the selected cell">Paste</button><button class="btn small" id="tbl-cancel">Cancel</button>`
           : `<button class="btn small" id="tbl-edit" title="Edit the ${noun(kind)} like a spreadsheet: every row, in place">${TBLICO}Edit</button>`) : ""}
         ${canEdit() && !st.listMode && st.sel.size ? `<button class="btn small" id="sel-all" title="Select everything shown">All</button><button class="btn small" id="sel-none" ${st.sel.size ? "" : "disabled"}>None</button>` : ""}
@@ -1509,31 +1517,104 @@ function bulkPop(btn, html) {
 // what puts a trash or a move back: the items' own sections before it, one request per section
 // (each for exactly the items its action changed; what it could not put back is said)
 const undoSaid = (r, msg) => r.errors?.length ? toast(`${msg}: ${r.done} back, ${r.errors.length} not (${r.errors.slice(0, 2).map(e => e.title + ": " + e.error).join("; ")})`, true) : toast(msg);
+const focusUndo = () => { if (document.activeElement === document.body || !document.activeElement) $("toasts").lastElementChild?.querySelector(".tact")?.focus({preventScroll: true}); };
+// G-60 (D53): Delete section's Undo makes the section again (the API has no restore of a deleted section yet): the
+// same name, its place among the sections, and the items that were in it (one in the trash then is not put back)
+const undoSectionDelete = (name, at, items) => () => act(async () => {
+  const s = await api.newSection(name), order = (LIB.sections || []).filter(x => x.kind === "manual" && x.id !== s.id).map(x => x.id);
+  if (at >= 0 && at < order.length) { order.splice(at, 0, s.id); for (let k = 0; k < order.length; k++) await api.editSection(order[k], {position: k + 1}); }
+  const r = items.length ? await api.bulk({items, action: "section", section: s.id}) : {done: 0, errors: []};
+  LIB = await api.library();
+  if (!st.section && st.view === "shelf") { st.section = s.id; st.shelf = allShelf(st.kind)?.id; st.selected = null; st.sel.clear(); }
+  render(); undoSaid(r, "Undone");
+}, null, "undo:section:" + name);
 const undoTrash = ids => () => act(async () => {
-  const r = await api.bulk({items: ids, action: "restore"}); st.trash = null; LIB = await api.library(); render(); undoSaid(r, "Back from the trash");
+  const r = await api.bulk({items: ids, action: "restore"}); st.trash = null; LIB = await api.library(); render(); undoSaid(r, "Undone");
 }, null, "undo:" + ids.join(","));
 function undoSections(was) {          // was: [[id, its section before]]
   return () => act(async () => {
     const by = new Map(); for (const [id, sec] of was) by.set(sec, [...(by.get(sec) || []), id]);
     const r = {done: 0, errors: []};
     for (const [sec, items] of by) { const x = await api.bulk({items, action: "section", section: sec}); r.done += x.done; r.errors.push(...x.errors); }
-    LIB = await api.library(); render(); undoSaid(r, "Back where they were");
+    LIB = await api.library(); render(); undoSaid(r, "Undone");
   }, null, "undo:" + was.map(w => w[0]).join(","));
+}
+// G-18 (D53): Undo of Mark as read / watched, Edit all… and Add to collection… (and the panel's status). The answer
+// does not say what each item had, so the page keeps it: the rows (Edit all's fields), the collection's members, and
+// the readings of those whose status or read date changes, read again right after the action (which tells the readings
+// it made or changed; one added later is left alone). Undo deletes or puts back those readings, then the status (when
+// the readings alone do not make it), the fields and the membership.
+async function readingsOf(ids) {
+  const out = new Map();
+  for (let k = 0; k < ids.length; k += 6)
+    await Promise.all(ids.slice(k, k + 6).map(async id => { const d = await api.detail(id); out.set(id, {status: d.status, readings: d.readings || []}); }));
+  return out;
+}
+const pday = (d, p) => d ? fmtDate(d, p) : "";
+async function readingsBack(was, now) {
+  const r = {done: 0, errors: []};
+  for (const [id, b] of was) {
+    const a = now.get(id); if (!a) continue;
+    try {
+      const old = new Map(b.readings.map(x => [x.id, x])), still = new Set(a.readings.map(x => x.id));
+      for (const x of a.readings) { const o = old.get(x.id);
+        if (!o) await api.deleteReading(x.id);                                            // made by the action
+        else if (o.state !== x.state || o.started !== x.started || o.ended !== x.ended)  // changed by it
+          await api.editReading(x.id, {state: o.state, started: pday(o.started, o.startedPrecision), ended: pday(o.ended, o.endedPrecision)}); }
+      for (const o of b.readings) if (!still.has(o.id))                                  // set aside by To read: added again
+        await api.addReading(id, Object.fromEntries(Object.entries({state: o.state, started: pday(o.started, o.startedPrecision), ended: pday(o.ended, o.endedPrecision),
+          lang: o.lang, medium: o.medium, note: o.note, season: o.season, episodes: o.episodes, platform: o.platform}).filter(([, v]) => v != null && v !== "")));
+      const d = await api.detail(id);
+      if (d.status !== b.status) {         // a status set by hand (To read over a finished reading): set again, without the reading that makes
+        const keep = new Set(d.readings.map(x => x.id)), e = await api.status(id, b.status);
+        for (const x of e.readings || []) if (!keep.has(x.id)) await api.deleteReading(x.id);
+      }
+    } catch (e) { r.errors.push({id, title: LIB.items.find(i => i.id === id)?.title || id, error: e.message}); }
+  }
+  return r;
+}
+function undoWrites(ids, w) {          // w: {reads, after: a promise of readingsOf, rows, fields, coll, added}
+  return () => act(async () => {
+    const r = w.reads ? await readingsBack(w.reads, await w.after) : {done: 0, errors: []}, f = w.fields || {};
+    if (w.rows) {
+      const rows = ids.map(id => { const i = w.rows.get(id), patch = {}; if (!i) return null;
+        if ("rating" in f) (patch.entry ??= {}).rating = i.rating;
+        if (f.added) (patch.entry ??= {}).added = i.added;
+        if (f.genres) patch.genres = i.genres;
+        if (f.tags) patch.tags = i.tags;
+        if (i.kind === "book" && (f.format || f.lang)) patch.edition = Object.assign(f.format ? {format: i.format} : {}, f.lang ? {lang: i.lang} : {});
+        return Object.keys(patch).length ? {id, patch} : null; }).filter(Boolean);
+      if (rows.length) r.errors.push(...(await api.batchEdit(rows)).errors);
+    }
+    if (w.coll && w.added?.length) await api.shelfItems(w.coll, {remove: w.added});
+    r.done = ids.length - new Set(r.errors.map(e => e.id)).size;
+    LIB = await api.library();
+    if (st.selected && LIB.items.some(i => i.id === st.selected)) st.detail = await api.detail(st.selected);
+    render(); undoSaid(r, "Undone");
+  }, null, "undo:w:" + ids.join(","));
 }
 const doneIds = (ids, r) => { const bad = new Set((r.errors || []).map(e => e.id)); return ids.filter(i => !bad.has(i)); };
 async function bulkRun(body, okMsg, keep) {
   const items = [...st.sel], before = items.map(id => [id, LIB.items.find(i => i.id === id)?.section ?? null]);
+  const f = body.fields || {}, rows = new Map(items.map(id => [id, LIB.items.find(i => i.id === id)]).filter(x => x[1]));
+  const coll = body.shelf || f.collection, had = new Set(coll && LIB.shelves.find(s => s.id === coll)?.items || []);
   await act(async () => {
+    const reads = body.action === "status" || f.status || f.ended      // G-18: the readings Undo needs, before and right after
+      ? await readingsOf(items.filter(id => f.ended || rows.get(id)?.status !== (body.status || f.status))) : null;
     const r = await api.bulk(Object.assign({items}, body)), ok = doneIds(items, r);
+    const after = reads && readingsOf([...reads.keys()].filter(id => ok.includes(id))); after?.catch(() => {});
     const undo = !ok.length ? null : body.action === "trash" ? undoTrash(ok)
-      : ["section", "archive", "unarchive"].includes(body.action) ? undoSections(before.filter(([id]) => ok.includes(id))) : null;
+      : ["section", "archive", "unarchive"].includes(body.action) ? undoSections(before.filter(([id]) => ok.includes(id)))
+      : body.action === "status" && !reads.size ? null : undoWrites(ok, {reads, after, rows: body.action === "edit" ? rows : null, fields: f, coll, added: ok.filter(id => !had.has(id))});
+    // one form for counts (G-64): "2 moved to the trash"
+    const what = body.action === "collection" && LIB.shelves.find(s => s.id === coll) ? "added to " + LIB.shelves.find(s => s.id === coll).name : okMsg[0].toLowerCase() + okMsg.slice(1);
     LIB = await api.library();
     if (!keep) st.sel.clear();
     st.delAsk = null; closeBulkPop();
     if (st.selected && !LIB.items.some(i => i.id === st.selected)) { st.selected = null; st.detail = null; }
     else if (st.selected && !st.selected.startsWith("c:")) st.detail = await api.detail(st.selected);
     render();
-    toast(r.errors.length ? `${okMsg}: ${r.done} done, ${r.errors.length} not (${r.errors.slice(0, 2).map(e => e.title + ": " + e.error).join("; ")})` : okMsg + ": " + r.done, !!r.errors.length,
+    toast(r.errors.length ? `${r.done} ${what}, ${r.errors.length} not (${r.errors.slice(0, 2).map(e => e.title + ": " + e.error).join("; ")})` : r.done + " " + what, !!r.errors.length,
       undo ? {label: "Undo", run: undo} : null);
     if (undo && (document.activeElement === document.body || !document.activeElement)) $("toasts").lastElementChild?.querySelector(".tact")?.focus({preventScroll: true});
   }, null, "bulk");
@@ -1586,22 +1667,22 @@ function sectionMenu() {
   const sec = sectionOf(st.section);
   st.selected = "__section"; renderDatabase();
   const d = $("detail"); d.hidden = false; $("lib").classList.add("withdetail");
-  d.innerHTML = `<button class="xbtn" id="d-close" aria-label="Close">✕</button><h2>Section</h2>
+  d.innerHTML = `<button class="xbtn" id="d-close" aria-label="Close">✕</button><h2>Edit section</h2>
     <form class="form" id="sectionform"><label for="sc-name">Name</label><input id="sc-name" value="${esc(sec.name)}" maxlength="100">
-    <div class="row-actions full"><button type="button" class="btn small danger" id="sc-delete">Delete section</button><span style="flex:1"></span><button class="btn small primary" type="submit">Rename</button></div></form>
-    <p class="muted" style="font-size:12.5px">Deleting a section puts what is in it back in the library; nothing is deleted.</p>`;
+    <div class="row-actions full"><button class="btn small primary" type="submit">Rename</button></div></form>
+    <div class="d-sec"><button type="button" class="btn small danger" id="sc-delete">Delete section</button> <span class="muted" style="font-size:12.5px">What is in it goes back to the library; nothing is deleted. Undo is in the message.</span></div>`;
 }
 async function renderTrash() {
   const v = $("v-database");
   if (!st.trash) { v.innerHTML = `<p class="empty">Loading…</p>`; try { st.trash = await api.trash(); } catch (e) { v.innerHTML = `<p class="empty">${esc(e.message)}</p>`; return; } }
   const T = st.trash, edit = canEdit();
   const day = iso => new Date(iso).toLocaleDateString("en-GB", {day: "numeric", month: "short"});
-  v.innerHTML = `<div class="toolbar"><h2>Trash</h2><span class="muted" style="font-size:13px">Deleted books stay here ${T.days} days, then go for good with their files.</span></div>
+  v.innerHTML = `<div class="toolbar"><h2>Trash</h2><span class="muted" style="font-size:13px">Deleted items (books, movies and series) stay here ${T.days} days, then go for good with their files.</span></div>
     ${T.items.length ? `<div class="card">${T.items.map(i => `<div class="trashrow" id="tr-${i.id}">
       ${coverSrc(i.cover) ? `<img src="${smallCover(coverSrc(i.cover))}" alt="">` : `<span class="noimg"></span>`}
       <div style="min-width:0"><b>${esc(i.title)}</b><div class="muted" style="font-size:12.5px">${esc(i.authors || KINDS.find(k => k[0] === i.kind)?.[1] || "")}</div>
         <div class="muted" style="font-size:12px">Deleted ${esc(day(i.deletedAt))} · gone for good on ${esc(day(i.purgeOn))}</div></div>
-      <div class="acts">${edit ? (st.confirmPurge === i.id ? `<span class="confirm">Delete for good? <button class="btn small danger" data-purge="${i.id}">Delete</button><button class="btn small" data-purgecancel="1">Keep</button></span>`
+      <div class="acts">${edit ? (st.confirmPurge === i.id ? `<span class="confirm">Delete for good? <button class="btn small" data-purgecancel="1">Cancel</button><button class="btn small danger" data-purge="${i.id}">Delete</button></span>`
         : `<button class="btn small" data-restore="${i.id}">Restore</button><button class="btn small danger" data-purgeask="${i.id}">Delete now</button>`) : ""}</div>
     </div>`).join("")}</div>${edit ? "" : `<p class="muted" style="font-size:12.5px">Unlock to restore or delete.</p>`}` : `<p class="empty">The trash is empty.</p>`}`;
 }
@@ -1730,9 +1811,8 @@ document.addEventListener("dblclick", e => {
   const g = e.target.closest?.(".colgrip"); if (!g) return;
   const t = g.closest("table"); fixCols(t, load("colw-" + st.kind, {})); fitCol(t, g.parentElement); saveColWidths(t);
 });
-// a row's delete button: the first click asks, the second moves it to the trash (the same as on a cover)
-const listDel = i => { const ask = st.delAsk === i.id;
-  return `<button class="btn small${ask ? " danger" : ""}" data-del="${i.id}" data-delkey="${i.id}" title="${ask ? "Click again to move to the trash" : "Move to the trash"}" aria-label="${ask ? "Confirm: move " + esc(i.title) + " to the trash" : "Move " + esc(i.title) + " to the trash"}">${ask ? "Delete?" : "🗑"}</button>`; };
+// a row's delete button: moves it to the trash at once, with Undo in the message (D53, G-63: no second click)
+const listDel = i => `<button class="btn small" data-del="${i.id}" data-delkey="${i.id}" title="Move to the trash (Undo right after)" aria-label="Move ${esc(i.title)} to the trash">🗑</button>`;
 const smallCover = url => url && !url.startsWith("data:") ? url.replace(/-320\.jpg$/, "-160.jpg") : url;   // a list row shows 24x36
 const listCover = i => `<button class="lcov" data-open="${i.id}" aria-label="Open ${esc(i.title)}" title="Open the details">${coverSrc(i.cover) ? `<img src="${BADCOV.has(smallCover(coverSrc(i.cover))) ? coverSrc(i.cover) : smallCover(coverSrc(i.cover))}" alt="" loading="lazy" decoding="async">` : `<span class="noimg"></span>`}</button>`;
 // the date of the last finished reading / watch, as precise as it was recorded
@@ -2494,8 +2574,7 @@ function renderDetailNow() {
       <input type="file" id="fl-file" accept=".epub,application/epub+zip" hidden></div>` : ""}
     <div class="d-sec"><h3>Identifiers</h3><div class="ids">${d.ids.map(x => x.url ? `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.p.replace(/_/g, " "))} ${esc(x.v)}</a>` : `<span>${esc(x.p.replace(/_/g, " "))} ${esc(x.v)}</span>`).join("") || `<span class="muted">none</span>`}</div></div>
     <div class="d-sec"><details class="more"><summary>History (${d.history.length})</summary><div class="hist" style="margin-top:8px">${historyHtml(d.history)}</div></details></div>
-    ${edit ? `<div class="d-sec">${st.confirmTrash ? `<div class="confirm">Move to the trash? It stays there 30 days. <button class="btn small danger" id="d-trash-yes">Move to trash</button><button class="btn small" id="d-trash-no">Cancel</button></div>`
-      : `<button class="btn small danger" id="d-trash">Move to trash</button>`}</div>` : ""}</div>`;
+    ${edit ? `<div class="d-sec"><button class="btn small danger" id="d-trash" title="It stays in the Trash ${st.trash?.days || LIB.trashDays || 30} days; Undo right after">Move to trash</button></div>` : ""}</div>`;
 }
 function versionHtml(d, edit) {
   const fmt = d.edition?.format, cur = FMT_VER[fmt] || null, fromRead = !cur && FMT_VER[d.medium];
@@ -2530,7 +2609,8 @@ function readingForm(r) {
     : `<label>Read in<select id="rf-lang">${langOptions(r?.lang)}</select></label>
     <label>Read as<select id="rf-medium"><option value="">—</option>${FORMATS.map(([c, l]) => `<option value="${c}" ${(r ? r.medium : st.detail.edition?.format) === c ? "selected" : ""}>${l}</option>`).join("")}</select></label>`}
     <label class="full">Note <input id="rf-note" value="${esc(r?.note || "")}" maxlength="2000"></label>
-    <div class="row-actions full">${r ? `<button type="button" class="btn small danger" id="rf-delete">Delete</button>` : ""}<span style="flex:1"></span><button type="button" class="btn small" id="rf-cancel">Cancel</button><button type="submit" class="btn small primary">Save</button></div>
+    <div class="row-actions full"><button type="button" class="btn small" id="rf-cancel">Cancel</button><button type="submit" class="btn small primary">Save</button></div>
+    ${r ? `<div class="row-actions full danger-row"><button type="button" class="btn small danger" id="rf-delete">Delete</button></div>` : ""}
   </form>`;
 }
 // a movie's or series' line under the title: year, runtime or seasons, original language
@@ -2740,22 +2820,19 @@ async function afterItemChange(detail, full) {
 }
 const splitList = (s, sep) => s.split(sep).map(x => x.trim()).filter(Boolean);
 document.addEventListener("click", async e => {
-  // a cover's delete button: the first click asks, the second (within a few seconds) moves it to the trash
+  // a row's delete button: moves it to the trash at once; Undo is in the message (D53, G-63)
   const del = e.target.closest?.("[data-del]");
   if (del) {
     e.preventDefault(); e.stopPropagation();
     if (!canEdit()) return act(GATE);
     const key = del.dataset.delkey, ids = del.dataset.del.split(","), row = st.tableEdit && del.closest("tr.editing");
-    const asking = on => { if (!del.isConnected) return; del.classList.toggle("danger", on); del.textContent = on ? "Delete?" : "🗑"; };
-    if (st.delAsk !== key) { st.delAsk = key; row ? asking(true) : renderDatabase();
-      setTimeout(() => { if (st.delAsk === key) { st.delAsk = null; row ? asking(false) : renderDatabase(); } }, 4000); return; }
     st.delAsk = null;
     if (row) { await act(async () => { await api.bulk({items: ids, action: "trash"}); row.remove(); LIB.items = LIB.items.filter(x => !ids.includes(x.id)); renderSide();
-      toast("Moved to the trash", false, {label: "Undo", run: undoTrash(ids)}); }); return; }   // (one row: trashed, or it threw)
+      toast("Moved to the trash", false, {label: "Undo", run: undoTrash(ids)}); focusUndo(); }); return; }   // (one row: trashed, or it threw)
     await act(async () => { const r = await api.bulk({items: ids, action: "trash"}), ok = doneIds(ids, r); LIB = await api.library();
       for (const i of ids) st.sel.delete(i);
       if (ids.includes(st.selected) || st.selected === key) { st.selected = null; st.detail = null; }
-      render(); toast(ids.length > 1 ? r.done + " moved to the trash" : "Moved to the trash", !!r.errors.length, ok.length ? {label: "Undo", run: undoTrash(ok)} : null); });
+      render(); toast(ids.length > 1 ? r.done + " moved to the trash" : "Moved to the trash", !!r.errors.length, ok.length ? {label: "Undo", run: undoTrash(ok)} : null); focusUndo(); });
     return;
   }
   if (e.target.matches?.("label.lhit")) return;                 // the browser clicks its check next (G-19)
@@ -2771,7 +2848,10 @@ document.addEventListener("click", async e => {
   if (t.dataset.section) { st.q = ""; st.section = t.dataset.section; st.shelf = allShelf(st.kind)?.id; st.view = "shelf"; st.selected = null; st.sel.clear();
     st.filter = "all"; st.listSort = null; render(); return; }
   if (t.id === "section-menu") return sectionMenu();
-  if (t.id === "sc-delete") { const sid = st.section; await act(async () => { await api.deleteSection(sid); LIB = await api.library(); st.section = null; st.selected = null; render(); }, "Section deleted: its items are back in the library"); return; }
+  if (t.id === "sc-delete") { const sid = st.section, name = sectionOf(sid)?.name, at = (LIB.sections || []).filter(x => x.kind === "manual").findIndex(x => x.id === sid),
+      items = LIB.items.filter(i => i.section === sid).map(i => i.id);
+    await act(async () => { await api.deleteSection(sid); LIB = await api.library(); st.section = null; st.selected = null; render();
+      toast("Section deleted: its items are back in the library", false, {label: "Undo", run: undoSectionDelete(name, at, items)}); focusUndo(); }); return; }
   if (t.dataset.bulk) {
     const b = t.dataset.bulk, done = LABEL[st.kind].completed.toLowerCase();
     if (b === "clear") { st.sel.clear(); selChanged(); return; }
@@ -2841,14 +2921,12 @@ document.addEventListener("click", async e => {
   if (t.dataset.purgeask) { if (!canEdit()) return act(GATE); st.confirmPurge = t.dataset.purgeask; renderTrash(); return; }
   if (t.dataset.purgecancel) { st.confirmPurge = null; renderTrash(); return; }
   if (t.dataset.purge) { await act(async () => { await api.purgeItem(t.dataset.purge); st.trash = null; st.confirmPurge = null; LIB = await api.library(); render(); }, "Deleted for good", "purge:" + t.dataset.purge); return; }
-  if (t.id === "d-trash") { if (!canEdit()) return act(GATE); st.confirmTrash = true; renderDetail(); return; }
-  if (t.id === "d-trash-no") { st.confirmTrash = false; renderDetail(); return; }
+  if (t.id === "d-trash") { const tid = st.selected; await act(async () => { await api.trashItem(tid); st.selected = null; st.detail = null; st.confirmTrash = false; LIB = await api.library(); render();
+    toast("Moved to the trash", false, {label: "Undo", run: undoTrash([tid])}); focusUndo(); }); return; }    // no asking: Undo is in the message (D53, G-63)
   if (t.id === "fl-findset") { if (!canEdit()) return act(GATE); st.findEdit = !st.findEdit; renderDetail(); if (st.findEdit) $("fd-url")?.focus(); return; }
   if (t.id === "fd-cancel") { st.findEdit = false; renderDetail(); return; }
   if (t.id === "fd-save" || t.id === "fd-reset") { const body = t.id === "fd-reset" ? {reset: true} : {url: $("fd-url").value, label: $("fd-label").value};
     await act(async () => { Object.assign(LIB, await api.setFind(body)); st.findEdit = false; renderDetail(); }, t.id === "fd-reset" ? "Back to the server's search link" : "Search link saved"); return; }
-  if (t.id === "d-trash-yes") { const tid = st.selected; await act(async () => { await api.trashItem(tid); st.selected = null; st.detail = null; st.confirmTrash = false; LIB = await api.library(); render();
-    toast("Moved to the trash", false, {label: "Undo", run: undoTrash([tid])}); }); return; }
   if (t.dataset.filter) { st.filter = t.dataset.filter; renderDatabase(); return; }
   if (t.dataset.size) return setPref("size", t.dataset.size);
   if (t.dataset.layout) { if (t.dataset.layout === "grid" && hasDrafts() && !confirm("Throw away the changes typed in the rows?")) return; st.listSort = null; return setPref("layout", t.dataset.layout); }
@@ -2861,7 +2939,7 @@ document.addEventListener("click", async e => {
   if (t.dataset.cemove) return collMove(t.dataset.ceid, t.dataset.cemove);
   if (t.dataset.cerm) return collRemove([t.dataset.cerm]);
   if (t.id === "ce-usemanual") { st.listSort = null; await setPrefs({sort: "manual", desc: false}); return; }
-  if (t.id === "sf-delete") { COLL.del = true; const b = t; b.outerHTML = `<span class="confirm" id="sf-confirm">Delete this collection? The ${noun(st.kind)} stay in your library. <button class="btn small danger" id="sf-delete-yes">Delete</button><button class="btn small" id="sf-delete-no">Cancel</button></span>`; $("sf-delete-no")?.focus(); return; }
+  if (t.id === "sf-delete") { COLL.del = true; const b = t; b.outerHTML = `<span class="confirm" id="sf-confirm">Delete this collection? The ${noun(st.kind)} stay in your library. <button class="btn small" id="sf-delete-no">Cancel</button><button class="btn small danger" id="sf-delete-yes">Delete</button></span>`; $("sf-delete-no")?.focus(); return; }
   if (t.id === "sf-delete-no") { COLL.del = false; renderDetail(); $("sf-delete")?.focus(); return; }
   if (t.id === "sf-delete-yes") { const s = manualShelf(); if (!s) return; COLL.del = false;
     await act(async () => { await api.deleteShelf(s.id); LIB = await api.library(); st.shelf = allShelf(st.kind)?.id; st.selected = null; render(); }, "Collection deleted"); return; }
@@ -2898,7 +2976,9 @@ document.addEventListener("click", async e => {
     const b = catBtn(); if (b) b.textContent = (st.rowCats[st.catRow].join(", ") || "—") + " ▾"; return; }
   if (t.id === "d-close") return closeDetail();
   const id = st.selected;
-  if (t.dataset.status) { if (await act(async () => afterItemChange(await api.status(id, t.dataset.status)), "Status saved")) {} return; }
+  if (t.dataset.status) { const was = st.detail?.id === id ? new Map([[id, {status: st.detail.status, readings: st.detail.readings || []}]]) : null;     // G-18: Undo
+    await act(async () => { await afterItemChange(await api.status(id, t.dataset.status)); const d = st.detail;
+      toast("Status saved", false, was && d?.id === id && d.status !== was.get(id).status ? {label: "Undo", run: undoWrites([id], {reads: was, after: Promise.resolve(new Map([[id, {status: d.status, readings: d.readings || []}]]))})} : null); }); return; }
   if (t.dataset.version) { const on = t.getAttribute("aria-pressed") === "true", code = on ? null : VERSIONS.find(x => x[0] === t.dataset.version)[2];
     await act(async () => afterItemChange(await api.patch(id, {edition: {format: code}})), on ? "Version cleared" : "Version saved"); return; }
   if (t.dataset.rating !== undefined && t.closest(".rating")) { const v = t.dataset.rating === "" ? null : +t.dataset.rating; await act(async () => afterItemChange(await api.patch(id, {entry: {rating: v}})), "Rating saved"); return; }
