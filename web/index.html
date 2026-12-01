@@ -329,6 +329,7 @@ textarea { min-height: 110px; resize: vertical; }
 .rform .full { grid-column: 1 / -1; }
 .rform .rf-hint { font-size: 11.5px; color: var(--muted); margin-top: -2px; }     /* G-58: the date format said once */
 @media (max-width: 760px) { .rform .nfull { grid-column: 1 / -1; } }
+.rform input[aria-invalid="true"] { border-color: var(--bad); }   /* G-17: a date after today */
 .tags { display: flex; flex-wrap: wrap; gap: 4px; }
 .tag { font-size: 12px; border: 1px solid var(--line); border-radius: 999px; padding: 0 8px; }
 .tag.genre { background: var(--accent-soft); border-color: transparent; }
@@ -829,8 +830,16 @@ function toast(msg, bad, action) {
   run();
 }
 const lastToast = () => $("toasts").lastElementChild?.firstChild?.textContent || "";
-function fmtDate(d, p) { if (!d) return ""; return p === "year" ? d.slice(0, 4) : p === "month" ? d.slice(0, 7) : d; }
-function partial(d, p) { return d ? fmtDate(d, p) : ""; }
+// Dates (G-65): one full form, "5 Mar 2015" / "Mar 2015" / "2015" as precise as recorded, and one short form, "5 Mar",
+// with the year when it is not this one; times in the browser's zone. Form fields keep yyyy-mm-dd (partial).
+const isoPart = (d, p) => p === "year" ? d.slice(0, 4) : p === "month" ? d.slice(0, 7) : d.slice(0, 10);
+function fmtDate(d, p) { return d ? fmtKey(isoPart(String(d), p)) : ""; }
+function fmtShort(iso) { const d = new Date(iso); return d.getDate() + " " + MONTHS[d.getMonth()] + (d.getFullYear() === new Date().getFullYear() ? "" : " " + d.getFullYear()); }
+function fmtStamp(iso) { const d = new Date(iso); return fmtKey(localDay(d)) + ", " + String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"); }
+function partial(d, p) { return d ? isoPart(String(d), p) : ""; }
+// a day in the browser's zone; a reading or watch can't start or end after today (G-17)
+const localDay = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const futureDate = t => !!t && t > localDay().slice(0, t.length);
 
 document.addEventListener("error", e => {
   const img = e.target; if (img.tagName !== "IMG" || !img.closest(".cov, .lcov")) return;
@@ -1243,14 +1252,16 @@ function shelfItems() {
     : list.filter(i => !hiddenItem(i));                                          // a collection: all but Archive / Test
 }
 const visibleItems = () => shelfItems().filter(i => fMatch(i));
-const statusQ = i => (st.filter === "all" || i.status === st.filter) && (!st.q.trim() || fold(allTitles(i) + " " + i.authors + " " + i.genres.join(" ") + " " + (i.coll?.name || "")).includes(fold(st.q.trim())));
+// series with a season not watched yet (G-15): more seasons than watched or abandoned ones
+const seasonsLeft = i => !!i.seasonWatches && i.seasons > i.seasonWatches.done + (i.seasonWatches.dropped || 0);
+const statusQ = i => (st.filter === "all" || (st.filter === "seasonsleft" ? seasonsLeft(i) : i.status === st.filter)) && (!st.q.trim() || fold(allTitles(i) + " " + i.authors + " " + i.genres.join(" ") + " " + (i.coll?.name || "")).includes(fold(st.q.trim())));
 const filtered = list => list.filter(statusQ);
 function sorted(list, prefs) {
   const sortKey = st.listSort?.key || prefs.sort, desc = st.listSort ? st.listSort.desc : prefs.desc;
   if (sortKey === "manual") return list;
   if (sortKey === "random") { const r = new Map(list.map(i => [i, rnd(i.id)])); return [...list].sort((a, b) => r.get(a) - r.get(b)); }
   const coll = new Intl.Collator(prefs.locale === "und" ? undefined : prefs.locale, {numeric: true, sensitivity: "base"});
-  const val = {title: titleSort, author: i => i.authorSort || "~", added: i => i.added, finished: i => i.year ?? -1, rating: i => i.rating ?? -1,
+  const val = {title: titleSort, author: i => i.authorSort || "~", added: i => i.added, finished: lastReadKey, rating: i => i.rating ?? -1,
     published: i => i.published ?? -99999, pages: i => amount(i) ?? -1, language: i => langName(SCREEN(i.kind) ? i.origLang : i.lang) || "~", status: i => STATUS_ORDER.indexOf(i.status),
     genre: i => i.genres[0] || "~", version: i => versionOf(i) ? VERSIONS.findIndex(x => x[0] === versionOf(i)) : 9}[sortKey] || (i => i.sort);
   const out = [...list].sort((a, b) => {
@@ -1272,6 +1283,7 @@ function renderDatabase() {
   const kind = st.kind, labels = LABEL[kind], active = activeFilters();
   const present = STATUS_ORDER.filter(s => ["planned", "in_progress", "completed"].includes(s) || base.some(i => i.status === s));
   const chips = [["all", "All", base.length], ...present.map(s => [s, labels[s], base.filter(i => i.status === s).length])];
+  if (kind === "series") chips.push(["seasonsleft", "Seasons left", base.filter(seasonsLeft).length]);
   const manual = (st.listSort?.key || prefs.sort) === "manual";
   const canDrag = manual && prefs.layout === "grid" && st.filter === "all" && !st.q && !active.length && canEdit() && !st.sel.size && !st.section;
   const sec = st.section && sectionOf(st.section);
@@ -1741,7 +1753,7 @@ async function renderTrash() {
   const v = $("v-database");
   if (!st.trash) { v.innerHTML = `<p class="empty">Loading…</p>`; try { st.trash = await api.trash(); } catch (e) { v.innerHTML = `<p class="empty">${esc(e.message)}</p>`; return; } }
   const T = st.trash, edit = canEdit();
-  const day = iso => new Date(iso).toLocaleDateString("en-GB", {day: "numeric", month: "short"});
+  const day = fmtShort;
   v.innerHTML = `<div class="toolbar"><h2>Trash</h2><span class="muted" style="font-size:13px">Deleted items (books, movies and series) stay here ${T.days} days, then go for good with their files.</span></div>
     ${T.items.length ? `<div class="card">${T.items.map(i => `<div class="trashrow" id="tr-${i.id}">
       ${coverSrc(i.cover) ? `<img src="${smallCover(coverSrc(i.cover))}" alt="">` : `<span class="noimg"></span>`}
@@ -1882,6 +1894,8 @@ const smallCover = url => url && !url.startsWith("data:") ? url.replace(/-320\.j
 const listCover = i => `<button class="lcov" data-open="${i.id}" aria-label="Open ${esc(i.title)}" title="Open the details">${coverSrc(i.cover) ? `<img src="${BADCOV.has(smallCover(coverSrc(i.cover))) ? coverSrc(i.cover) : smallCover(coverSrc(i.cover))}" alt="" loading="lazy" decoding="async">` : `<span class="noimg"></span>`}</button>`;
 // the date of the last finished reading / watch, as precise as it was recorded
 const lastRead = i => { const r = (i.reads || []).at(-1); return r ? String(r[0]).slice(0, r[1] === "year" ? 4 : r[1] === "month" ? 7 : 10) : ""; };
+// the Date read sort (G-13): that date as a number, 20250305; a month or a year alone sorts at its start
+const lastReadKey = i => { const r = lastRead(i); return r ? +r.replace(/-/g, "").padEnd(8, "0") : i.year != null ? i.year * 10000 : -1; };
 // where the last watch was (what the Where cell edits): the last dated watch's place, else the only place recorded
 const lastWhere = i => (i.reads || []).at(-1)?.[4] || ((i.platforms || []).length === 1 ? i.platforms[0] : "");
 // in edit mode every row is a small form: title, makers, status, rating, read/watched date, pages, language, version, categories, added
@@ -1949,9 +1963,10 @@ function rowChanges(i, tr) {
     if (v("format") !== lastWhere(i)) platform = v("format");
   }
   for (const [k, o] of [["item", item], ["edition", edition], ["entry", entry]]) if (Object.keys(o).length) body[k] = o;
-  const ended = v("ended").trim();
-  return {body: Object.keys(body).length ? body : null, status: v("status") !== i.status ? v("status") : null,
-    ended: ended && ended !== lastRead(i) ? ended : null, platform};
+  const ended = v("ended").trim(), dated = ended && ended !== lastRead(i);
+  // a new date goes with Read (G-47): the status is sent with it, so the row is saved as it shows
+  const status = dated && v("status") !== "dropped" ? "completed" : v("status") !== i.status ? v("status") : null;
+  return {body: Object.keys(body).length ? body : null, status, ended: dated ? ended : null, platform};
 }
 // the read/watched date moves the last finished reading / watch (and its start, when that was later); with none, adds one
 async function saveEnded(i, ended) {
@@ -1960,6 +1975,11 @@ async function saveEnded(i, ended) {
 }
 async function saveTable() {
   toggleCatPop(false);
+  // a date that can't be saved (after today, G-17) stops the save before anything is sent: no row half saved
+  const late = grows().map(tr => [tr, gel(tr, "ended")?.value.trim()]).filter(([tr, t]) => t && t !== lastRead(gitem(tr)))
+    .map(([tr, t]) => [tr, gparse(tr, "ended", t).err]).filter(([, err]) => err);
+  if (late.length) { for (const [tr, err] of late) { const td = gel(tr, "ended").closest("td"); td.classList.add("bad"); td.title = err; }
+    toast(`Not saved: ${late[0][1]}` + (late.length > 1 ? ` (${late.length} rows, in red)` : " (in red)"), true); return; }
   const work = [...document.querySelectorAll("table.list tr.editing")].map(tr => [LIB.items.find(x => x.id === tr.dataset.id), tr])
     .filter(([i]) => i).map(([i, tr]) => [i, rowChanges(i, tr)]).filter(([, c]) => c.body || c.status || c.ended || c.platform !== undefined);
   if (!work.length) { if (Object.keys(st.drafts || {}).length) { toast("The changed rows are hidden by the filter: clear it to save them", true); return; }
@@ -2013,7 +2033,7 @@ function gparse(tr, c, text) {
     case "authors": return {v: splitList(t, /[;,]/).join(", ")};
     case "status": { const v = pick(STATUS_ORDER.map(x => [x, L[x]])); return v ? {v} : {err: `"${t}" is not a status.`}; }
     case "rating": { if (none) return {v: ""}; const n = Number(t.replace(",", ".")); return Number.isFinite(n) && n >= 0 && n <= 10 ? {v: String(Math.round(n))} : {err: "Rating: a number from 0 to 10."}; }
-    case "ended": return t === "" || /^\d{4}(-\d{2}(-\d{2})?)?$/.test(t) ? {v: t} : {err: "Date: yyyy, yyyy-mm or yyyy-mm-dd."};
+    case "ended": return t === "" || /^\d{4}(-\d{2}(-\d{2})?)?$/.test(t) ? (futureDate(t) ? {err: "Date: not in the future."} : {v: t}) : {err: "Date: yyyy, yyyy-mm or yyyy-mm-dd."};
     case "pages": if (i.kind === "movie") return t === "" || (/^\d{1,4}$/.test(t) && +t >= 1 && +t <= 1999) ? {v: t} : {err: "Runtime: minutes, from 1 to 1999."};
       return t === "" || (/^\d{1,5}$/.test(t) && +t >= 1 && +t <= 20000) ? {v: t} : {err: "Pages: a whole number from 1 to 20000."};
     case "lang": { if (none) return {v: ""}; const v = pick(Object.entries(LIB.languages)); return v ? {v} : {err: `Unknown language "${t}".`}; }
@@ -2034,6 +2054,16 @@ function gmark(tr, c) {
   const el = gel(tr, c), i = tr && gitem(tr); if (!el || !i) return;
   const now = c === "title" ? el.value.trim() : c === "authors" ? splitList(el.value, /[;,]/).join(", ") : graw(tr, c);
   el.closest("td").classList.toggle("dirty", c === "cats" ? gnorm(st.rowCats[i.id] || []) !== gnorm(i.genres) : now !== gorig(i, c));
+}
+// a new read/watched date wins over the status (G-47): the row turns Read (Watched) before Save, tinted like any
+// change, and is saved so; "to read again" is set in the panel. Cleared again, the row's own status comes back.
+function gDateWins(tr) {
+  const i = tr && gitem(tr), s = gel(tr, "status"), t = gel(tr, "ended")?.value.trim(); if (!i || !s || t == null) return;
+  const dated = t !== "" && t !== lastRead(i) && !gparse(tr, "ended", t).err;
+  if (dated && !["completed", "dropped"].includes(s.value)) { tr.dataset.was ??= s.value; s.value = "completed"; }
+  else if (!dated && tr.dataset.was != null) { s.value = tr.dataset.was; delete tr.dataset.was; }
+  else return;
+  gmark(tr, "status");
 }
 function gridRefresh() { G.a = G.f = null; G.byId = new Map(LIB.items.map(i => [i.id, i])); for (const tr of grows()) for (const c of GCOLS) gmark(tr, c); }
 // what was typed in the Edit rows outlives a redraw (unlocking, a sort, a save that failed for some rows)
@@ -2111,6 +2141,7 @@ function gapply(list, what) {
     td.classList.remove("bad"); td.removeAttribute("title");
     const old = graw(tr, c); gput(tr, c, p.v); gmark(tr, c); batch.push([tr.dataset.id, c, old]);
   }
+  for (const id of new Set(batch.map(x => x[0]))) gDateWins(document.getElementById("r-" + id));
   if (batch.length) { G.undo.push(batch); if (G.undo.length > 40) G.undo.shift(); G.lastGrid = true; }
   toast((batch.length ? `${what} ${batch.length} ${batch.length === 1 ? "cell" : "cells"}` : "Nothing changed") + (bad ? `; ${bad} not valid (red, hover for why)` : "")
     + (outside ? `; ${outside} past the end of the table left out` : ""), bad > 0 && !batch.length);
@@ -2143,6 +2174,7 @@ function gundo() {
     const tr = document.getElementById("r-" + id); if (!tr?.classList.contains("editing") || !gel(tr, c)) continue;
     gput(tr, c, old); gmark(tr, c); gel(tr, c).closest("td").classList.remove("bad");
   }
+  for (const id of new Set(batch.map(x => x[0]))) gDateWins(document.getElementById("r-" + id));
   G.lastGrid = G.undo.length > 0; toast("Undone");
 }
 document.addEventListener("mousedown", e => {
@@ -2195,6 +2227,10 @@ document.addEventListener("keydown", e => {
 document.addEventListener("input", e => {
   const el = e.target; if (!st.tableEdit || !el.dataset?.f) return;
   G.lastGrid = false; const td = el.closest("td"); td.classList.remove("bad"); td.removeAttribute("title"); gmark(el.closest("tr"), el.dataset.f);
+  const f = el.dataset.f, t = el.value.trim();
+  if (f === "ended" && /^\d{4}(-\d{2}(-\d{2})?)?$/.test(t) && futureDate(t)) { td.classList.add("bad"); td.title = "Date: not in the future."; }
+  if (f === "status") delete el.closest("tr").dataset.was;          // picked by hand: the date rule starts again from it
+  if (f === "ended" || f === "status") gDateWins(el.closest("tr"));
 });
 document.addEventListener("change", e => {
   const el = e.target; if (!st.tableEdit) return;
@@ -2675,7 +2711,7 @@ function renderDetailNow() {
       <p class="muted" id="fl-progress" style="font-size:12.5px;margin:6px 0 0" hidden></p>
       <input type="file" id="fl-file" accept=".epub,application/epub+zip" hidden></div>` : ""}
     <div class="d-sec"><h3>Identifiers</h3><div class="ids">${d.ids.map(x => x.url ? `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.p.replace(/_/g, " "))} ${esc(x.v)}</a>` : `<span>${esc(x.p.replace(/_/g, " "))} ${esc(x.v)}</span>`).join("") || `<span class="muted">none</span>`}</div></div>
-    <div class="d-sec"><details class="more"><summary>History (${d.history.length})</summary><div class="hist" style="margin-top:8px">${historyHtml(d.history)}</div></details></div>
+    <div class="d-sec"><details class="more"><summary>History (${d.history.length})</summary><div class="hist" style="margin-top:8px">${historyHtml(d.history, d.kind)}</div></details></div>
     ${edit ? `<div class="d-sec"><button class="btn small danger" id="d-trash" title="It stays in the Trash ${st.trash?.days || LIB.trashDays || 30} days; Undo right after">Move to trash</button></div>` : ""}</div>`;
 }
 function versionHtml(d, edit) {
@@ -2750,7 +2786,7 @@ function screenDetailsHtml(d) {
     ${row("Country", esc((x.countries || []).map(countryName).join(", ")), tag("origin_countries"))}
     ${d.genreList.length ? `<dt>Genres</dt><dd class="tags">${d.genreList.map(g => `<span class="tag genre">${esc(g)}</span>`).join("")}</dd>` : ""}
     ${d.tagList.length ? `<dt>Tags</dt><dd class="tags">${d.tagList.map(g => `<span class="tag">${esc(g)}</span>`).join("")}</dd>` : ""}
-    ${row("Added", esc(d.added))}
+    ${row("Added", esc(fmtDate(d.added)))}
   </dl>${it.description ? `<details class="more" style="margin-top:8px"><summary>Overview</summary><p class="desc">${esc(it.description)}</p></details>` : ""}`;
 }
 // an item of a group (a book of a series, a film of a collection): the group's other items under its head, with
@@ -2827,7 +2863,7 @@ function detailsHtml(d) {
     ${e?.format ? row("Format", esc(FORMATS.find(f => f[0] === e.format)?.[1] || e.format), "edition", "format") : ""}
     ${d.genreList.length ? `<dt>Genres</dt><dd class="tags">${d.genreList.map(g => `<span class="tag genre">${esc(g)}</span>`).join("")}</dd>` : ""}
     ${d.tagList.length ? `<dt>Tags</dt><dd class="tags">${d.tagList.map(g => `<span class="tag">${esc(g)}</span>`).join("")}</dd>` : ""}
-    ${row("Added", esc(d.added))}
+    ${row("Added", esc(fmtDate(d.added)))}
     ${d.otherEditions.length ? `<dt>Other editions</dt><dd>${d.otherEditions.map(o => esc(o.title) + (o.pages ? `, ${o.pages} p.` : "") + (o.published ? `, ${o.published}` : "")).join("<br>")}</dd>` : ""}
   </dl>${(e?.description || it.description) ? `<details class="more" style="margin-top:8px"><summary>Description</summary><p class="desc">${esc(e?.description || it.description)}</p></details>` : ""}`;
 }
@@ -2861,14 +2897,18 @@ function editForm(d) {
     <div class="row-actions full"><button type="button" class="btn small" id="ef-cancel">Cancel</button><button type="submit" class="btn small primary">Save details</button></div>
   </form>`;
 }
-function historyHtml(h) {
+function historyHtml(h, kind) {
   if (!h.length) return `<span class="muted">No changes recorded.</span>`;
-  const show = v => v == null || v === "" ? "—" : typeof v === "object" ? JSON.stringify(v) : String(v).length > 60 ? String(v).slice(0, 60) + "…" : String(v);
+  // in words (G-52): statuses as labelled, formats and places by name, stamps and dates in the browser's zone
+  const word = (k, v) => k === "status" || k === "state" ? statusLabel(kind, v) : k === "format" || k === "medium" ? FORMATS.find(f => f[0] === v)?.[1] || v
+    : k === "platform" ? platformName(v) : k === "source" ? SRC[v] || v : /_at$/.test(k) && !isNaN(Date.parse(v)) ? fmtStamp(v)
+    : /_on$/.test(k) && /^\d{4}-\d{2}-\d{2}$/.test(v) ? fmtDate(v) : v;
+  const show = (k, v) => v == null || v === "" ? "—" : typeof v === "object" ? JSON.stringify(v) : (s => s.length > 60 ? s.slice(0, 60) + "…" : s)(String(word(k, v)));
   return h.map(x => {
     const who = x.client?.startsWith("console:") ? "you" : x.imported ? "importer" : x.client?.startsWith("joplin:") ? "your Joplin note"
       : x.client?.startsWith("kosync:") ? "Readest (" + x.client.slice(7) + ")" : x.client;
-    const what = x.op === "I" ? `Added ${x.what}` : x.op === "D" ? `Removed ${x.what}` : Object.entries(x.changes).map(([k, [a, b]]) => `${k.replace(/_/g, " ")}: ${show(a)} → ${show(b)}`).join("; ") || `Changed ${x.what}`;
-    return `<div><span class="when">${esc((x.at || "").slice(0, 16).replace("T", " "))} · ${esc(who)}${x.source ? " · from " + esc(SRC[x.source] || x.source) : ""}${x.external ? " (Yamtrack history)" : ""}</span><br>${esc(what)}</div>`;
+    const what = x.op === "I" ? `Added ${x.what}` : x.op === "D" ? `Removed ${x.what}` : Object.entries(x.changes).map(([k, [a, b]]) => `${k.replace(/_/g, " ")}: ${show(k, a)} → ${show(k, b)}`).join("; ") || `Changed ${x.what}`;
+    return `<div><span class="when">${esc(x.at ? fmtStamp(x.at) : "")} · ${esc(who)}${x.source ? " · from " + esc(SRC[x.source] || x.source) : ""}${x.external ? " (Yamtrack history)" : ""}</span><br>${esc(what)}</div>`;
   }).join("");
 }
 
@@ -3148,6 +3188,7 @@ document.addEventListener("submit", async e => {
     await act(async () => { const r = await api.newSection(name); LIB = await api.library(); st.section = r.id; st.shelf = allShelf(st.kind)?.id; st.view = "shelf"; st.selected = null; render(); }, "Section created", "new-section"); return; }
   if (f.id === "sectionform") { await act(async () => { await api.editSection(st.section, {name: $("sc-name").value}); LIB = await api.library(); st.selected = null; render(); }, "Renamed"); return; }
   if (f.id === "editall-form") { const fields = editAllFields(); if (!Object.keys(fields).length) { toast("Nothing filled in: nothing to change", true); return; }
+    if (futureDate(fields.ended)) { toast((SCREEN(st.kind) ? "Watched" : "Read") + " on: not in the future.", true); $("ea-ended").focus(); return; }   // G-17
     $("editall")?.remove(); return bulkRun({action: "edit", fields}, "Updated", true); }
   if (f.id === "gc-form") return groupCreate($("gc-name").value.trim());
   if (f.id === "sc-form") return sugCreate($("sc-name").value.trim(), [...f.querySelectorAll("[data-scbook]")].filter(c => c.checked).map(c => c.dataset.scbook), f.dataset.sskey);
@@ -3158,6 +3199,9 @@ document.addEventListener("submit", async e => {
     await act(async () => { const r = await api.newShelf(name, st.kind); LIB = await api.library(); st.shelf = r.id; render(); }, "Collection created", "new-shelf"); return; }
   if (f.id === "rform") {
     const body = {state: $("rf-state").value, started: $("rf-started").value.trim(), ended: $("rf-ended").value.trim(), note: $("rf-note").value.trim()};
+    const late = [["started", "rf-started", "Started"], ["ended", "rf-ended", "Finished"]].find(([k]) => futureDate(body[k]));   // G-17
+    for (const x of ["rf-started", "rf-ended"]) $(x).removeAttribute("aria-invalid");
+    if (late) { $(late[1]).setAttribute("aria-invalid", "true"); $(late[1]).focus(); toast(late[2] + ": not in the future.", true); return; }
     if ($("rf-lang")) Object.assign(body, {lang: $("rf-lang").value, medium: $("rf-medium").value});
     if ($("rf-platform")) body.platform = $("rf-platform").value;
     if (body.platform === "__new") {           // a place of your own: added to the list for good, then used
@@ -4296,7 +4340,7 @@ function when(iso) {
   if (!iso) return "";
   const d = new Date(iso), mins = Math.round((Date.now() - d) / 60000);
   if (mins < 1) return "just now"; if (mins < 60) return mins + " min ago"; if (mins < 24 * 60) return Math.round(mins / 60) + " h ago";
-  return d.toLocaleDateString("en-GB", {day: "numeric", month: "short", year: d.getFullYear() === new Date().getFullYear() ? undefined : "numeric"});
+  return fmtShort(d);
 }
 function renderSync() {
   const v = $("v-sync"), R = READING;
