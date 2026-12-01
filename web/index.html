@@ -792,27 +792,39 @@ document.addEventListener("error", e => {
 // something typed or open that a full redraw would throw away
 const editingNow = () => st.tableEdit || st.editing || st.readingEdit || st.editReview || st.findEdit || st.confirmTrash || st.fpane
   || String(st.selected || "").startsWith("__") || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || "");
-let hiddenAt = 0;
-document.addEventListener("visibilitychange", async () => {
-  if (document.hidden) { hiddenAt = Date.now(); return; }
-  if (PREVIEW || !hiddenAt || Date.now() - hiddenAt < 60e3) return;
-  hiddenAt = 0;
-  const tag = LIB_ETAG, lib0 = LIB, rev0 = LIBREV, could = canEdit(), offline = !!SESSION.offline;
-  let ses, lib;
-  try { [ses, lib] = await Promise.all([api.session(), api.library()]); } catch (e) { LIB_ETAG = tag; return; }
-  SESSION = ses;
-  // drawn only if the library changed elsewhere, nothing changed here meanwhile, and nothing is being edited now;
-  // otherwise LIB keeps its copy (and its tag, so the next return tries again)
-  const fresh = LIB_ETAG !== tag || offline;
-  if (fresh && LIB === lib0 && LIBREV === rev0 && !busyN && !editingNow()) {
-    LIB = lib; OFFLINE_COPY = false;
-    settleShelf();
-    render();
-  } else {
-    if (fresh) LIB_ETAG = tag;
-    if (canEdit() !== could && !editingNow()) render(); else renderKeybar();
-  }
-});
+// G-20: a page on screen follows edits made on another device: it asks again on focus, on coming back and every few
+// minutes while shown (an unchanged library is a 304 of a few hundred bytes), never while hidden. RECHECK.every and
+// .gap are the timer and the least time between two asks (a check lowers them, then calls armRecheck).
+const RECHECK = {every: 180e3, gap: 15e3, last: 0, t: 0, busy: false};
+async function recheck() {
+  if (PREVIEW || RECHECK.busy || SESSION.connecting || document.hidden) return;
+  RECHECK.busy = true; RECHECK.last = Date.now();
+  try {
+    const tag = LIB_ETAG, lib0 = LIB, rev0 = LIBREV, could = canEdit(), offline = !!SESSION.offline;
+    let ses, lib;
+    try { [ses, lib] = await Promise.all([api.session(), api.library()]); } catch (e) { LIB_ETAG = tag; return; }
+    SESSION = ses;
+    // drawn only if the library changed elsewhere, nothing changed here meanwhile, and nothing is being edited now;
+    // otherwise LIB keeps its copy (and its tag, so the next ask tries again). An open panel gets its item again too.
+    const fresh = LIB_ETAG !== tag || offline, still = () => LIB === lib0 && LIBREV === rev0 && !busyN && !editingNow();
+    const id = st.selected && !String(st.selected).startsWith("__") && !String(st.selected).startsWith("c:") ? st.selected : null;
+    const d = fresh && still() && id ? await api.detail(id).catch(() => null) : null;
+    if (fresh && still() && st.selected === (id || st.selected)) {
+      LIB = lib; OFFLINE_COPY = false;
+      if (d && id && st.selected === id) st.detail = d;
+      settleShelf();
+      render();
+    } else {
+      if (fresh) LIB_ETAG = tag;
+      if (canEdit() !== could && !editingNow()) render(); else renderKeybar();
+    }
+  } finally { RECHECK.busy = false; }
+}
+const recheckSoon = () => { if (Date.now() - RECHECK.last >= RECHECK.gap) recheck(); };
+function armRecheck() { clearTimeout(RECHECK.t); RECHECK.t = setTimeout(() => { recheckSoon(); armRecheck(); }, RECHECK.every); }
+document.addEventListener("visibilitychange", () => { if (!document.hidden) recheckSoon(); });
+addEventListener("focus", recheckSoon);
+addEventListener("pageshow", e => { if (e.persisted) recheckSoon(); });
 addEventListener("online", () => { if (BADCOV.size) { BADCOV.clear(); CARDS.clear(); if (st.sec === "database") renderDatabase(); } });
 // ------------------------------------------------------------------- api
 // the server out of reach (Tailscale off, the phone offline) is the usual failure on this tailnet-only console
@@ -956,7 +968,7 @@ async function refresh(keepDetail) {
   const copy = LIB.items.length ? null : await cachedLibrary(), good = !!(copy?.items && copy.shelves);
   if (good && !settled) { useCopy(copy); try { render(); } catch (e) { LIB = {items: [], shelves: [], languages: {}}; OFFLINE_COPY = false; } }
   try {
-    [SESSION, LIB] = await live; OFFLINE_COPY = false;
+    [SESSION, LIB] = await live; OFFLINE_COPY = false; RECHECK.last = Date.now();
   } catch (e) {
     if (good && !OFFLINE_COPY) useCopy(copy);
     if (OFFLINE_COPY) { SESSION = {offline: true, error: e.message}; try { render(); } catch (er) {} renderKeybar(); return; }
@@ -2234,6 +2246,13 @@ async function openDetail(id, quiet, fromHistory) {
   try { d = await api.detail(id); } catch (e) { d = {error: e.message}; }
   if (st.selected !== id) return;                    // another book was opened meanwhile
   st.detail = d;
+  // G-20: the fresh detail holds its row: an edit made on another device reaches the card too, not only the panel
+  const old = !d.error && LIB.items.find(i => i.id === id), row = old && (d.genreIds || []).every(g => (LIB.categories || []).some(c => c.id === g))
+    && Object.fromEntries(Object.keys(old).map(k => [k, d[k] === undefined ? old[k] : d[k]]));
+  if (row && Object.keys(row).some(k => JSON.stringify(row[k]) !== JSON.stringify(old[k]))) {
+    mergeRows({items: [row]});
+    if (!quiet && !editingNow()) { renderDatabase(); return; }
+  }
   if (!quiet) renderDetail();
 }
 function closeDetail() {
@@ -4362,7 +4381,7 @@ Object.assign(st.time, load("time2", {})); st.cal = load("cal", "last");
 st.fwin = {read: {g: st.f.read?.g || "year", year: "", month: ""}, added: {g: st.f.added?.g || "year", year: "", month: ""}};
 st.vf = Object.assign(NOF(), load("vfilter", {}));
 st.vfwin = {read: {g: st.vf.read?.g || "year", year: "", month: ""}, added: {g: st.vf.added?.g || "year", year: "", month: ""}};
-refresh();
+refresh(); armRecheck();
 </script>
 </body>
 </html>
