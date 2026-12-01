@@ -3,6 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<script>
+// G-73: the library is asked for now, not only once the long script at the end has been read and run; refresh()
+// takes this answer. (The preview page leaves this script out and answers from the data it carries.)
+window.ML_EARLY = fetch("api/library", {credentials: "same-origin"}); window.ML_EARLY.catch(() => {});
+</script>
 <title>Media Library</title>
 <link rel="icon" type="image/svg+xml" href="/icon.svg">
 <link rel="icon" type="image/png" sizes="32x32" href="/icon-32.png">
@@ -837,32 +842,44 @@ document.addEventListener("error", e => {
 // something typed or open that a full redraw would throw away
 const editingNow = () => st.tableEdit || st.editing || st.readingEdit || st.editReview || st.findEdit || st.confirmTrash || st.fpane
   || String(st.selected || "").startsWith("__") || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || "");
-let hiddenAt = 0;
-document.addEventListener("visibilitychange", async () => {
-  if (document.hidden) { hiddenAt = Date.now(); return; }
-  if (PREVIEW || !hiddenAt || Date.now() - hiddenAt < 60e3) return;
-  hiddenAt = 0;
-  const tag = LIB_ETAG, lib0 = LIB, rev0 = LIBREV, could = canEdit(), offline = !!SESSION.offline;
-  let ses, lib;
-  try { [ses, lib] = await Promise.all([api.session(), api.library()]); } catch (e) { LIB_ETAG = tag; return; }
-  SESSION = ses;
-  // drawn only if the library changed elsewhere, nothing changed here meanwhile, and nothing is being edited now;
-  // otherwise LIB keeps its copy (and its tag, so the next return tries again)
-  const fresh = LIB_ETAG !== tag || offline;
-  if (fresh && LIB === lib0 && LIBREV === rev0 && !busyN && !editingNow()) {
-    LIB = lib; OFFLINE_COPY = false;
-    settleShelf();
-    render();
-  } else {
-    if (fresh) LIB_ETAG = tag;
-    if (canEdit() !== could && !editingNow()) render(); else renderKeybar();
-  }
-});
+// G-20: a page on screen follows edits made on another device: it asks again on focus, on coming back and every few
+// minutes while shown (an unchanged library is a 304 of a few hundred bytes), never while hidden. RECHECK.every and
+// .gap are the timer and the least time between two asks (a check lowers them, then calls armRecheck).
+const RECHECK = {every: 180e3, gap: 15e3, last: 0, t: 0, busy: false};
+async function recheck() {
+  if (PREVIEW || RECHECK.busy || SESSION.connecting || document.hidden) return;
+  RECHECK.busy = true; RECHECK.last = Date.now();
+  try {
+    const tag = LIB_ETAG, lib0 = LIB, rev0 = LIBREV, could = canEdit(), offline = !!SESSION.offline;
+    let ses, lib;
+    try { [ses, lib] = await Promise.all([api.session(), api.library(null, offline ? null : tag)]); } catch (e) { LIB_ETAG = tag; return; }
+    SESSION = ses;
+    // drawn only if the library changed elsewhere, nothing changed here meanwhile, and nothing is being edited now;
+    // otherwise LIB keeps its copy (and its tag, so the next ask tries again). An open panel gets its item again too.
+    const fresh = !!lib && (LIB_ETAG !== tag || offline), still = () => LIB === lib0 && LIBREV === rev0 && !busyN && !editingNow();
+    const id = st.selected && !String(st.selected).startsWith("__") && !String(st.selected).startsWith("c:") ? st.selected : null;
+    const d = fresh && still() && id ? await api.detail(id).catch(() => null) : null;
+    if (fresh && still() && st.selected === (id || st.selected)) {
+      LIB = lib; OFFLINE_COPY = false;
+      if (d && id && st.selected === id) st.detail = d;
+      settleShelf();
+      render();
+    } else {
+      if (fresh) LIB_ETAG = tag;
+      if (canEdit() !== could && !editingNow()) render(); else renderKeybar();
+    }
+  } finally { RECHECK.busy = false; }
+}
+const recheckSoon = () => { if (Date.now() - RECHECK.last >= RECHECK.gap) recheck(); };
+function armRecheck() { clearTimeout(RECHECK.t); RECHECK.t = setTimeout(() => { recheckSoon(); armRecheck(); }, RECHECK.every); }
+document.addEventListener("visibilitychange", () => { if (!document.hidden) recheckSoon(); });
+addEventListener("focus", recheckSoon);
+addEventListener("pageshow", e => { if (e.persisted) recheckSoon(); });
 addEventListener("online", () => { if (BADCOV.size) { BADCOV.clear(); CARDS.clear(); if (st.sec === "database") renderDatabase(); } });
 // ------------------------------------------------------------------- api
 // the server out of reach (Tailscale off, the phone offline) is the usual failure on this tailnet-only console
-async function reach(path, opts) {
-  try { return await fetch(path, opts); } catch (e) { throw new Error("Can't reach the library server. Is Tailscale on?"); }
+async function reach(path, opts, early) {
+  try { return await (early || fetch(path, opts)); } catch (e) { throw new Error("Can't reach the library server. Is Tailscale on?"); }
 }
 const JSON_POST = (method, body) => ({method, headers: {"Content-Type": "application/json", "X-Console-Action": "1"}, body: JSON.stringify(body || {})});
 const serverApi = {
@@ -874,11 +891,15 @@ const serverApi = {
   },
   session() { return this.get("api/session"); },
   // the library: its ETag is kept (to tell a changed library), and a copy goes to the browser's cache for the next visit
-  async library() {
-    const r = await reach("api/library", {credentials: "same-origin"}), j = await r.clone().json().catch(() => ({}));
+  // (again when it changed, or now and then for its time); early: the request the page's head already made (G-73);
+  // known: the ETag the page has, so an unchanged library (a 304 underneath) is not read again and gives null
+  async library(early, known) {
+    const r = await reach("api/library", {credentials: "same-origin"}, early);
+    if (r.ok && known && r.headers.get("ETag") === known) { if (Date.now() - COPY.at > 10 * 60e3) keepCopy(r.body, known); return null; }
+    const j = await r.clone().json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error || "HTTP " + r.status);
     LIB_ETAG = r.headers.get("ETag");
-    if (window.caches) caches.open(LIBCACHE).then(c => c.put("api/library", r)).catch(() => {});
+    if (LIB_ETAG !== COPY.etag || Date.now() - COPY.at > 10 * 60e3) keepCopy(r.body, LIB_ETAG);
     return j;
   }, stats() { return this.get("api/stats"); },
   detail(id) { return this.get("api/items/" + id); },
@@ -966,22 +987,42 @@ const canEdit = () => PREVIEW ? true : !!(SESSION.owner && SESSION.unlockedUntil
 // ------------------------------------------------------------- loading
 // A return visit draws the library kept from the last one at once (read-only until the server answers, then the
 // server's copy replaces it); without the server, that copy stays, marked offline.
-const LIBCACHE = "ml-library-v1";
+// G-72: the copy says which shape of the library wrote it (LIBCOPY_V: raise it when /api/library changes shape) and
+// when; a copy of another shape is not used (an older one drew an empty list offline). Rows merged in later are
+// written into it too (keepCopySoon, after a pause), and the offline line says how old it is.
+const LIBCACHE = "ml-library-v1", LIBCOPY_V = "2", COPY = {etag: null, at: 0, kept: 0, t: 0, wait: 2000};
 let LIB_ETAG = null, OFFLINE_COPY = false;
 async function cachedLibrary() {
   if (PREVIEW || !window.caches) return null;
-  try { const r = await (await caches.open(LIBCACHE)).match("api/library"); return r ? await r.json() : null; } catch (e) { return null; }
+  try {
+    const r = await (await caches.open(LIBCACHE)).match("api/library");
+    if (!r || r.headers.get("X-ML-Copy") !== LIBCOPY_V) return null;
+    const j = await r.json(); if (!Array.isArray(j?.items) || !Array.isArray(j.shelves)) return null;
+    COPY.kept = +r.headers.get("X-ML-At") || 0; return j;
+  } catch (e) { return null; }
+}
+function keepCopy(body, etag) {
+  if (PREVIEW || !window.caches) return;
+  COPY.etag = etag; COPY.at = Date.now();
+  const h = {"Content-Type": "application/json", "X-ML-Copy": LIBCOPY_V, "X-ML-At": String(COPY.at)};
+  caches.open(LIBCACHE).then(c => c.put("api/library", new Response(body, {headers: h}))).catch(() => {});
+}
+function keepCopySoon() {
+  if (PREVIEW || OFFLINE_COPY) return;
+  clearTimeout(COPY.t); COPY.t = setTimeout(() => { if (!OFFLINE_COPY) keepCopy(JSON.stringify(LIB), null); }, COPY.wait);
 }
 let BOOT_ITEM = decodeURIComponent((location.hash.match(/^#(?:item|page)=(.+)$/) || [])[1] || "");   // a link or reload into a book
 let BOOT_FULL = /^#page=/.test(location.hash);                                                          // ... as a page (D72)
+let BOOT_DRAFTS = true;                                    // rows typed before a reload come back once (G-50)                                                          // ... as a page (D72)
 async function refresh(keepDetail) {
-  const live = Promise.all([api.session(), api.library()]);            // the server first; the kept copy meanwhile
+  const early = window.ML_EARLY; window.ML_EARLY = null;                // the first time: the head's request (G-73)
+  const live = Promise.all([api.session(), api.library(early)]);       // the server first; the kept copy meanwhile
   let settled = false; live.then(() => { settled = true; }, () => { settled = true; });
   const useCopy = c => { LIB = c; OFFLINE_COPY = true; settleShelf(); };
   const copy = LIB.items.length ? null : await cachedLibrary(), good = !!(copy?.items && copy.shelves);
   if (good && !settled) { useCopy(copy); try { render(); } catch (e) { LIB = {items: [], shelves: [], languages: {}}; OFFLINE_COPY = false; } }
   try {
-    [SESSION, LIB] = await live; OFFLINE_COPY = false;
+    [SESSION, LIB] = await live; OFFLINE_COPY = false; RECHECK.last = Date.now();
   } catch (e) {
     if (good && !OFFLINE_COPY) useCopy(copy);
     if (OFFLINE_COPY) { SESSION = {offline: true, error: e.message}; try { render(); } catch (er) {} renderKeybar(); return; }
@@ -998,6 +1039,7 @@ async function refresh(keepDetail) {
       if (BOOT_FULL) fullOpen(); }
     BOOT_FULL = false;
   }
+  if (BOOT_DRAFTS) { BOOT_DRAFTS = false; restoreDrafts(); }       // once: rows typed before a reload (G-50)
 }
 // the shelf an item is on, as a search hit puts it (its kind, its section, no filter that hides it); false if gone
 function showItem(id) {
@@ -2005,6 +2047,25 @@ function gridDrafts() {
   return d;
 }
 const hasDrafts = () => st.tableEdit && (!!document.querySelector("table.list td.dirty") || Object.keys(st.drafts || {}).length > 0);
+// G-50: typed Edit rows, or text changed in the panel's open form, ask before the page goes (a reload, a closed tab;
+// Safari on the Mac asks, on iOS mostly not), and the typed rows are kept for this tab, so a reload brings them back
+const fieldChanged = f => f.type === "checkbox" || f.type === "radio" ? f.checked !== f.defaultChecked
+  : f.tagName === "SELECT" ? (f.multiple ? [...f.options].some(o => o.selected !== o.defaultSelected)
+    : f.selectedIndex !== Math.max(0, [...f.options].findIndex(o => o.defaultSelected))) : f.value !== f.defaultValue;
+const panelTyped = () => !!(st.editing || st.readingEdit || st.editReview || st.findEdit)
+  && [...($("detail")?.querySelectorAll("input, textarea, select") || [])].some(fieldChanged);
+function keepDrafts() {
+  try { if (hasDrafts()) sessionStorage.setItem("ml-drafts", JSON.stringify({kind: st.kind, drafts: gridDrafts()})); else sessionStorage.removeItem("ml-drafts"); } catch (e) {}
+}
+addEventListener("beforeunload", e => { keepDrafts(); if (hasDrafts() || panelTyped()) { e.preventDefault(); e.returnValue = ""; } });
+addEventListener("pagehide", keepDrafts);
+document.addEventListener("visibilitychange", () => { if (document.hidden) keepDrafts(); });
+function restoreDrafts() {
+  let k = null; try { k = JSON.parse(sessionStorage.getItem("ml-drafts") || "null"); sessionStorage.removeItem("ml-drafts"); } catch (e) {}
+  if (!k || !Object.keys(k.drafts || {}).length || st.sec !== "database" || st.kind !== k.kind || !st.listMode || st.tableEdit) return;
+  st.tableEdit = true; st.rowCats = {}; st.drafts = k.drafts; renderDatabase();
+  toast("The rows you typed before the page reloaded are back: Save or Cancel them");
+}
 function gridRestore(d) {
   for (const tr of grows()) { const x = d[tr.dataset.id]; if (x) for (const c in x) { gput(tr, c, x[c]); gmark(tr, c); } }
 }
@@ -2364,6 +2425,13 @@ async function openDetail(id, quiet, fromHistory) {
   try { d = await api.detail(id); } catch (e) { d = {error: e.message}; }
   if (st.selected !== id) return;                    // another book was opened meanwhile
   st.detail = d;
+  // G-20: the fresh detail holds its row: an edit made on another device reaches the card too, not only the panel
+  const old = !d.error && LIB.items.find(i => i.id === id), row = old && (d.genreIds || []).every(g => (LIB.categories || []).some(c => c.id === g))
+    && Object.fromEntries(Object.keys(old).map(k => [k, d[k] === undefined ? old[k] : d[k]]));
+  if (row && Object.keys(row).some(k => JSON.stringify(row[k]) !== JSON.stringify(old[k]))) {
+    mergeRows({items: [row]});
+    if (!quiet && !editingNow()) { renderDatabase(); return; }
+  }
   if (!quiet) renderDetail();
 }
 function closeDetail() {
@@ -2841,7 +2909,7 @@ function runPending() {
 // rows saved or refreshed by the server go into the page's copy of the library (no full reload)
 let LIBREV = 0;                 // bumped by every local change to LIB's rows (a tab-return copy must not undo one)
 function mergeRows(r) {
-  LIBREV++;
+  LIBREV++; keepCopySoon();
   const at = new Map(LIB.items.map((x, k) => [x.id, k]));
   for (const it of r.items || []) { if (at.has(it.id)) LIB.items[at.get(it.id)] = it; else LIB.items.push(it); }
   if (r.categories) LIB.categories = r.categories;
@@ -3792,7 +3860,7 @@ function renderKeybarNow() {
   const bar = $("keybar");
   if (PREVIEW) { bar.innerHTML = `<span class="pill warn" title="This page runs in your browser only. On the server every edit is saved and audited.">Preview · edits stay in this browser</span><button class="btn small" id="preview-reset">Reset</button>`; return; }
   if (SESSION.connecting) { bar.innerHTML = `<span class="muted">Connecting…</span>`; return; }
-  if (SESSION.offline) { bar.innerHTML = `<span class="muted" title="${esc(SESSION.error || "")}">Offline · the last copy</span><button class="btn small" data-retry="1">Try again</button>`; return; }
+  if (SESSION.offline) { bar.innerHTML = `<span class="muted" title="${esc(SESSION.error || "")}">Offline · the last copy${COPY.kept ? ", saved " + when(new Date(COPY.kept).toISOString()) : ""}</span><button class="btn small" data-retry="1">Try again</button>`; return; }
   if (!SESSION.owner) { bar.innerHTML = `<span class="muted">Read-only${SESSION.login ? " for " + esc(SESSION.login) : ""}: editing needs the owner's Tailscale login.</span>`; return; }
   if (canEdit()) {
     const mins = Math.max(1, Math.round((SESSION.unlockedUntil * 1000 - Date.now()) / 60000));
@@ -4519,7 +4587,7 @@ Object.assign(st.time, load("time2", {})); st.cal = load("cal", "last");
 st.fwin = {read: {g: st.f.read?.g || "year", year: "", month: ""}, added: {g: st.f.added?.g || "year", year: "", month: ""}};
 st.vf = Object.assign(NOF(), load("vfilter", {}));
 st.vfwin = {read: {g: st.vf.read?.g || "year", year: "", month: ""}, added: {g: st.vf.added?.g || "year", year: "", month: ""}};
-refresh();
+refresh(); armRecheck();
 </script>
 </body>
 </html>
