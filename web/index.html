@@ -483,6 +483,12 @@ body.fb-pane .detail { visibility: hidden; }
 .gc-list { margin: 0; padding-left: 2.1em; max-height: 9.5em; overflow: auto; } .gc-list li { margin: 1px 0; }
 .gc-move { background: var(--warn-soft); color: inherit; border-radius: 8px; padding: 6px 8px; }
 .gcform .row-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 4px; }
+/* G-55, G-61: the filter box over the Add to … list (stays at the top while the list scrolls), a new section or collection named in the popup */
+.bulkpop .gadd-q { position: sticky; top: -6px; z-index: 1; margin: 0 2px 4px; padding: 6px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--sunk); font-size: 13.5px; box-shadow: 0 -6px 0 var(--panel); }
+.bulkpop .bulknew { display: flex; gap: 6px; padding: 4px 2px; }
+.bulkpop .bulknew input { flex: 1; min-width: 0; padding: 6px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--sunk); font-size: 13.5px; }
+.bulkpop .bulknew .btn { text-align: center; padding: 4px 12px; border: 1px solid var(--accent); background: var(--accent); color: var(--on-accent); }
+.fpane:focus { outline: none; }
 .bulkpop h4 { margin: 6px 8px 2px; font-family: var(--mono); font-size: 10.5px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); font-weight: 500; }
 /* "define and apply to all": one blank row laid over the shelf; only what is filled in changes */
 .overlay { position: fixed; inset: 0; z-index: 60; background: rgb(20 12 4 / 0.45); display: grid; place-items: center; padding: 16px; }
@@ -1458,13 +1464,28 @@ function renderBulk() {
     <button class="xbtn" data-bulk="clear" aria-label="Clear the selection" style="float:none">✕</button>`;
 }
 function closeBulkPop() { $("bulkpop")?.remove(); }
+// G-69: a popup or Edit all closed by Escape, ✕, Cancel or a click outside gives the focus back to the bar's button
+// that opened it (found again by its data-bulk: the bar is redrawn on every selection change)
+let bulkFrom = null;
+const bulkRefocus = () => { const b = bulkFrom && $("bulkbar")?.querySelector(`[data-bulk="${bulkFrom}"]`); if (b) b.focus({preventScroll: true}); };
 function bulkPop(btn, html) {
-  closeBulkPop();
+  closeBulkPop(); bulkFrom = btn.dataset.bulk || null;
   const pop = document.createElement("div"), r = btn.getBoundingClientRect();
   pop.id = "bulkpop"; pop.className = "bulkpop"; pop.innerHTML = html; document.body.append(pop);
   pop.style.left = Math.max(8, Math.min(r.left, innerWidth - pop.offsetWidth - 8)) + "px";
   pop.style.top = Math.max(8, r.top - pop.offsetHeight - 6) + "px";
   pop.querySelector("button")?.focus();
+}
+// G-61: a new section or collection named in the bar's Move to / Add to collection (the phone has no left-pane fields)
+function bulkNewForm(btn) {
+  const what = btn.dataset.bulknew, f = document.createElement("form");
+  f.id = "bulknew"; f.className = "bulknew"; f.dataset.what = what;
+  f.innerHTML = `<input id="bulknew-name" placeholder="New ${what}" aria-label="New ${what}: its name" maxlength="100" autocomplete="off" required>
+    <button class="btn small primary" type="submit">${what === "section" ? "Move" : "Add"}</button>`;
+  btn.replaceWith(f);
+  const pop = $("bulkpop"), r = $("bulkbar")?.querySelector(`[data-bulk="${bulkFrom}"]`)?.getBoundingClientRect();
+  if (pop && r) pop.style.top = Math.max(8, r.top - pop.offsetHeight - 6) + "px";
+  $("bulknew-name").focus();
 }
 // what puts a trash or a move back: the items' own sections before it, one request per section
 // (each for exactly the items its action changed; what it could not put back is said)
@@ -1504,7 +1525,8 @@ function editAllOverlay() {
   const opt = (v, l) => `<option value="${esc(v)}">${esc(l)}</option>`, same = `<option value="">— unchanged —</option>`;
   const cats = (LIB.categories || []).filter(c => !c.group || c.parent == null);
   const o = document.createElement("div");
-  o.className = "overlay"; o.id = "editall"; o.setAttribute("role", "dialog"); o.setAttribute("aria-label", "Edit all selected");
+  o.className = "overlay"; o.id = "editall"; o.setAttribute("role", "dialog"); o.setAttribute("aria-modal", "true"); o.setAttribute("aria-label", "Edit all selected");
+  bulkFrom = "edit";
   o.innerHTML = `<form class="sheet" id="editall-form"><button type="button" class="xbtn" id="ea-close" aria-label="Close">✕</button>
     <h2>Edit ${n} ${noun(st.kind, n)}</h2>
     <p class="muted" style="font-size:12.5px;margin:0">Fill in only what they should all have. Fields left on “unchanged” or empty stay as each one has them; tags are added to theirs.</p>
@@ -1526,7 +1548,7 @@ function editAllOverlay() {
     const f = editAllFields(); for (const el of o.querySelectorAll(".applyrow select, .applyrow input")) el.classList.toggle("changed", !!el.value);
     $("ea-count").textContent = Object.keys(f).length ? "Will change: " + Object.keys(f).join(", ") : "Nothing to change yet.";
   });
-  o.addEventListener("click", e => { if (e.target === o || e.target.closest("#ea-close, #ea-cancel")) o.remove(); });
+  o.addEventListener("click", e => { if (e.target === o || e.target.closest("#ea-close, #ea-cancel")) { o.remove(); bulkRefocus(); } });
   $("ea-status").focus();
 }
 function editAllFields() {
@@ -2045,12 +2067,22 @@ function togList(facet, rows, f, cls = "") {
 }
 const COUNTRY = typeof Intl.DisplayNames === "function" ? new Intl.DisplayNames(["en"], {type: "region"}) : null;
 const countryName = c => { try { return (COUNTRY && c ? COUNTRY.of(c) : c) || c || "Not recorded"; } catch (e) { return c; } };
+// G-67: the pane takes the focus when it opens (Tab stays inside it: keepTab) and a redraw puts it back on the same
+// control, found by its id, its data-* attributes, else its place among its kind
+function fpFocusKey(p) {
+  const a = document.activeElement; if (!p || a === p || !p.contains(a)) return null;
+  if (a.id) return () => p.querySelector("#" + CSS.escape(a.id));
+  const tag = a.tagName.toLowerCase(), ds = Object.keys(a.dataset);
+  if (ds.length) { const q = tag + ds.map(k => `[data-${k.replace(/[A-Z]/g, c => "-" + c.toLowerCase())}="${CSS.escape(a.dataset[k])}"]`).join(""); return () => p.querySelector(q); }
+  const k = [...p.querySelectorAll(tag)].indexOf(a); return () => p.querySelectorAll(tag)[k];
+}
 function renderFilterPane() {
   let p = $("fpane");
   const btn = $(st.sec === "visuals" ? "vfilter-btn" : "filter-btn");
   if (!st.fpane || !["database", "visuals"].includes(st.sec) || st.sec === "database" && st.view === "trash" || !btn) { p?.remove(); st.fpane = false; btn?.setAttribute("aria-expanded", "false"); return; }
-  if (!p) { p = document.createElement("div"); p.id = "fpane"; p.className = "fpane"; p.setAttribute("role", "dialog"); p.setAttribute("aria-label", "Filter"); document.body.append(p); }
-  const C = FC(), keep = p.querySelector(".fp-body")?.scrollTop || 0, f = C.f, items = C.items(), all = items.filter(C.pre);
+  const fresh = !p;
+  if (!p) { p = document.createElement("div"); p.id = "fpane"; p.className = "fpane"; p.setAttribute("role", "dialog"); p.setAttribute("aria-modal", "true"); p.tabIndex = -1; p.setAttribute("aria-label", "Filter"); document.body.append(p); }
+  const back = fpFocusKey(p), C = FC(), keep = p.querySelector(".fp-body")?.scrollTop || 0, f = C.f, items = C.items(), all = items.filter(C.pre);
   const count = (skip, test) => all.filter(i => fMatch(i, skip, f) && test(i)).length;
   const tog = (facet, val, label, n, cls = "") => { const on = f[facet].some(x => String(x) === String(val));
     return `<button class="ftog ${cls}" data-ftog="${facet}" data-fval="${esc(val)}" aria-pressed="${on}" ${!n && !on ? "disabled" : ""}>${label}<span class="n">${n}</span></button>`; };
@@ -2097,6 +2129,7 @@ function renderFilterPane() {
     </div>
     <div class="fp-foot"><span><b>${shown}</b> ${kindNoun(shown)}</span><button class="btn small" data-fclear="*" ${activeFilters(f).length ? "" : "disabled"}>Clear all</button></div>`;
   p.querySelector(".fp-body").scrollTop = keep;
+  if (fresh || back) (back?.() || p).focus({preventScroll: true});
   btn.setAttribute("aria-expanded", "true");
   if (matchMedia("(max-width: 760px)").matches) { p.style.left = p.style.top = p.style.maxHeight = ""; return; }
   const r = btn.getBoundingClientRect(), w = p.offsetWidth;
@@ -2439,7 +2472,7 @@ function renderDetailNow() {
     <div class="d-sec"><h3>${d.kind === "book" ? "Readings" : "Watches"}${edit ? `<button class="btn small" id="rd-add">Add</button>` : ""}</h3>${readingsHtml(d, edit)}</div>
     ${d.kind === "series" && d.screen?.seasons?.length ? `<div class="d-sec"><h3>Seasons</h3>${seasonsHtml(d)}</div>` : ""}
     <div class="d-sec"><h3>Details${edit && !st.editing ? `${d.kind === "book" && !d.locked ? `<button class="btn small" id="ed-fill" title="Look up Apple Books and Open Library and fill only the empty fields; a series they know is only suggested">Fill missing</button>` : SCREEN(d.kind) && LIB.tmdb && !d.locked ? `<button class="btn small" id="ed-fill" title="Look it up at TMDB and fill only the empty fields">Fill missing</button>` : ""}<button class="btn small" id="ed-edit" style="margin-left:4px">Edit</button>` : ""}</h3>${st.editing ? editForm(d) : SCREEN(d.kind) ? screenDetailsHtml(d) : detailsHtml(d)}</div>
-    <div class="d-sec"><h3>Collections</h3><div class="shelfchecks">${d.shelves.map(s => `<label><input type="checkbox" id="sh-${s.id}" data-shelfcheck="${s.id}" ${s.member ? "checked" : ""} ${edit && s.kind !== "all" ? "" : "disabled"}> ${esc(s.kind === "all" ? "All " + noun(d.kind) : s.name)}</label>`).join("")}${d.shelves.length < 2 ? `<span class="muted">Create a collection in the left pane.</span>` : ""}</div></div>
+    <div class="d-sec"><h3>Collections</h3><div class="shelfchecks">${d.shelves.map(s => `<label><input type="checkbox" id="sh-${s.id}" data-shelfcheck="${s.id}" ${s.member ? "checked" : ""} ${edit && s.kind !== "all" ? "" : "disabled"}> ${esc(s.kind === "all" ? "All " + noun(d.kind) : s.name)}</label>`).join("")}${d.shelves.length < 2 ? `<span class="muted">None yet: select some on the shelf, then Add to collection… › New collection…</span>` : ""}</div></div>
     <div class="d-sec"><h3>${SCREEN(d.kind) ? "Poster" : "Cover"}${edit ? `<button class="btn small" id="cv-upload" title="JPEG, PNG or WebP, up to 15 MB">Upload ${SCREEN(d.kind) ? "a poster" : "a cover"}</button>` : ""}</h3>
       ${d.covers.length ? `<div class="covers">${d.covers.map(c => `<button id="cv-${c.id}" data-cover="${c.id}" aria-pressed="${c.chosen}" ${edit ? "" : "disabled"} title="${esc(c.note || "")}">
       <div class="cov">${coverSrc(c.thumb) ? `<img src="${coverSrc(c.thumb)}" alt="">` : `<span class="ph">${esc(SRC[c.source] || c.source)}<br>not downloaded</span>`}</div>${esc(SRC[c.source] || c.source)}${c.chosen ? " · used" : ""}</button>`).join("")}</div>
@@ -2749,13 +2782,14 @@ document.addEventListener("click", async e => {
     if (b === "trash") return bulkRun({action: "trash"}, "Moved to the trash");
     if (b === "move") return bulkPop(t, `<h4>Move to</h4>${st.section ? `<button data-bulkmove="">The library (no section)</button>` : ""}` +
       (LIB.sections || []).filter(x => x.id !== st.section).map(x => `<button data-bulkmove="${x.id}">${esc(x.name)}</button>`).join("")
-      + `<p class="muted" style="margin:6px 8px;font-size:12px">New sections: the left pane, under Sections.</p>`);
+      + `<button data-bulknew="section">New section…</button>`);
     if (b === "collection") { const cs = shelvesOf(st.kind).filter(x => x.kind === "manual");
       return bulkPop(t, `<h4>Add to collection</h4>` + (cs.length ? cs.map(x => `<button data-bulkcoll="${x.id}">${esc(x.name)}</button>`).join("")
-        : `<p class="muted" style="margin:6px 8px;font-size:12px">No collections yet: make one in the left pane.</p>`)); }
+        : `<p class="muted" style="margin:6px 8px;font-size:12px">No collections yet.</p>`) + `<button data-bulknew="collection">New collection…</button>`); }
   }
   if (t.dataset.bulkmove !== undefined) { const sid = t.dataset.bulkmove;
     return bulkRun({action: "section", section: sid || null}, sid ? "Moved to " + sectionOf(sid).name : "Back in the library"); }
+  if (t.dataset.bulknew) return bulkNewForm(t);
   if (t.dataset.bulkcoll) return bulkRun({action: "collection", shelf: t.dataset.bulkcoll}, "Added to the collection", true);
   if (t.dataset.gadd) { closeBulkPop(); return groupAdd(t.dataset.gadd, [...st.sel], true); }
   if (t.id === "gc-cancel") { closeBulkPop(); $("bulkbar")?.querySelector("[data-bulk=gnew]")?.focus(); return; }
@@ -2915,6 +2949,10 @@ document.addEventListener("submit", async e => {
     await act(async () => { const r = await api.addManual(body); LIB = await api.library(); toast(r.existing ? "Already in your library (same ISBN)" : "Added"); await openDetail(r.id); }, null, "add");
     return;
   }
+  if (f.id === "bulknew") { const name = $("bulknew-name").value.trim(), sec = f.dataset.what === "section"; let id = null; if (!name) return;
+    await act(async () => { id = (sec ? await api.newSection(name) : await api.newShelf(name, st.kind)).id; }, null, "bulk-new");
+    if (id) return sec ? bulkRun({action: "section", section: id}, "Moved to " + name) : bulkRun({action: "collection", shelf: id}, "Added to " + name, true);
+    return; }
   if (f.id === "newsection") { const name = $("newsection-name").value.trim(); if (!name) return;
     await act(async () => { const r = await api.newSection(name); LIB = await api.library(); st.section = r.id; st.shelf = allShelf(st.kind)?.id; st.view = "shelf"; st.selected = null; render(); }, "Section created", "new-section"); return; }
   if (f.id === "sectionform") { await act(async () => { await api.editSection(st.section, {name: $("sc-name").value}); LIB = await api.library(); st.selected = null; render(); }, "Renamed"); return; }
@@ -3125,9 +3163,18 @@ function groupCreatePop(btn) {
 function groupAddPop(btn) {
   const kind = st.kind, w = barWord(kind), gs = (LIB.groups || []).filter(g => g.kind === kind).sort((a, b) => a.name.localeCompare(b.name));
   const sel = [...st.sel].map(id => LIB.items.find(i => i.id === id)).filter(Boolean);
-  bulkPop(btn, `<h4>Add to ${w}</h4>` + gs.map(g => { const away = sel.filter(i => i.coll && i.coll.id !== g.id).length;
+  bulkPop(btn, `<h4>Add to ${w}</h4><input type="search" id="gadd-q" class="gadd-q" placeholder="Filter this list" aria-label="Filter the list" autocomplete="off" spellcheck="false">`
+    + gs.map(g => { const away = sel.filter(i => i.coll && i.coll.id !== g.id).length;
     return `<button data-gadd="${g.id}" id="gadd-${g.id}">${esc(g.name)} <span class="muted">${g.n} ${noun(kind, g.n)}${away ? ` · ${away} move${away === 1 ? "s" : ""} from another` : ""}</span></button>`; }).join("")
+    + `<p class="muted" id="gadd-none" style="margin:6px 8px;font-size:12px" hidden>No ${w} matches.</p>`
     + `<p class="muted" style="margin:6px 8px;font-size:12px">They go in where their dates belong; the ${gword(kind)}'s panel changes the order.</p>`);
+  // G-55: the list filtered as the filter box does (accents and case ignored); Enter adds to the first one shown
+  const q = $("gadd-q"), names = new Map(gs.map(g => [g.id, fold(g.name)]));
+  q.addEventListener("input", () => { const v = fold(q.value.trim()); let n = 0;
+    for (const b of $("bulkpop").querySelectorAll("[data-gadd]")) { b.hidden = !!v && !names.get(b.dataset.gadd).includes(v); n += !b.hidden; }
+    $("gadd-none").hidden = n > 0; });
+  q.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); $("bulkpop").querySelector("[data-gadd]:not([hidden])")?.click(); } });
+  if (!matchMedia("(pointer: coarse)").matches) q.focus();     // on the phone the keyboard comes up only when asked
 }
 // the server's answer for one group: its items in order (the page's copy follows), and every group
 function takeGroup(r) {
@@ -3560,16 +3607,23 @@ function goHit(h) {
     else if (k >= 0 && tb) scrollTo({top: scrollY + tb.getBoundingClientRect().top + k * LWIN.rowH - innerHeight / 2});
   }, 50);
 }
+// G-67, G-69: Tab and Shift+Tab go round inside Edit all or an open filter pane (both aria-modal)
+function keepTab(e, box) {
+  const fs = [...box.querySelectorAll("button, input:not([type=hidden]), select, textarea, a[href], [tabindex]:not([tabindex='-1'])")].filter(x => !x.disabled && x.getClientRects().length);
+  const k = fs.indexOf(document.activeElement);
+  if (fs.length && (k < 0 || k === (e.shiftKey ? 0 : fs.length - 1))) { e.preventDefault(); fs[e.shiftKey ? fs.length - 1 : 0].focus(); }
+}
 document.addEventListener("keydown", e => {
+  if (e.key === "Tab") { const box = $("editall") || st.fpane && $("fpane"); if (box) keepTab(e, box); }
   if ((e.key === "Enter" || e.key === " ") && e.target.dataset?.del) { e.preventDefault(); e.target.click(); return; }
   const typing = /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName || "");
   if (e.key === "/" && !typing) { e.preventDefault(); $("search").focus(); return; }
   // Escape closes what is on top, one layer at a time, and never throws away what was typed or selected
   const entry = e.target.matches?.("input:not([type=checkbox]):not([type=radio]):not([type=button]):not([type=range]), textarea");
   if (e.key === "Escape" && e.target.id !== "search") {
-    if ($("bulkpop")) { closeBulkPop(); return; }
+    if ($("bulkpop")) { closeBulkPop(); bulkRefocus(); return; }
     if ($("le-catpop")) { e.preventDefault(); const b = catBtn(); toggleCatPop(false); b?.focus(); return; }
-    if ($("editall")) { $("editall").remove(); return; }
+    if ($("editall")) { $("editall").remove(); bulkRefocus(); return; }
     if (st.fpane) { closeFilterPane(); filterBtn()?.focus(); return; }
     if (entry || (typing && st.tableEdit && e.target.classList?.contains("le"))) { if (st.tableEdit && e.target.classList?.contains("le")) { e.preventDefault(); e.target.blur(); } return; }
     if (st.full) { fullClose(); return; }
