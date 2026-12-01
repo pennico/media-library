@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <script>
-// G-73: the library is asked for now, not only once the long script at the end has been read and run; refresh()
+// the library is asked for now, not only once the long script at the end has been read and run; refresh()
 // takes this answer. (The preview page leaves this script out and answers from the data it carries.)
 window.ML_EARLY = fetch("api/library", {credentials: "same-origin"}); window.ML_EARLY.catch(() => {});
 </script>
@@ -109,7 +109,7 @@ header.top { grid-column: 1 / -1; position: sticky; top: env(safe-area-inset-top
 .pill.ok { background: var(--ok-soft); color: var(--ok); } .pill.warn { background: var(--warn-soft); color: var(--warn); }
 .pill.plain { background: var(--sunk); color: var(--muted); }
 @media (max-width: 760px) { .search { flex-basis: 100%; order: 5; } .keybar { margin-left: 0; } }
-/* G-1: the server's health in the top bar: a quiet dot when every check passes, red with the count when some fail;
+/* the server's health in the top bar: a quiet dot when every check passes, red with the count when some fail;
    its list opens under the bar at the right edge (fixed, so it fits the phone too) */
 .health-b { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; min-height: 22px; padding: 0; border: 0; background: none; }
 .hpill { display: inline-flex; align-items: center; gap: 6px; padding: 2px 4px; border-radius: 999px; color: var(--muted); font-size: 12.5px; font-weight: 600; white-space: nowrap; }
@@ -122,7 +122,7 @@ header.top { grid-column: 1 / -1; position: sticky; top: env(safe-area-inset-top
 .health-pop li { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 0 6px; padding: 3px 0; }
 .health-pop li.bad > span:first-child { color: var(--bad); } .health-pop li.ok > span:first-child { color: var(--ok); }
 .health-pop .hdetail { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
-@media (pointer: coarse) { .health-b { min-width: 44px; min-height: 44px; margin-block: -8px; } }   /* the target, not the pill (G-19) */
+@media (pointer: coarse) { .health-b { min-width: 44px; min-height: 44px; margin-block: -8px; } }   /* the target, not the pill (D90) */
 @media (max-width: 760px) { .health.ok { display: none; } }
 
 /* left pane */
@@ -251,7 +251,7 @@ h2 .count { font-size: 12.5px; font-weight: 500; color: var(--muted); margin-lef
 table.list { border-collapse: collapse; width: 100%; font-size: 13px; }
 table.list th, table.list td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
 table.list td.wrap { white-space: normal; min-width: 180px; }
-/* G-16: Readest's synced books: a fixed layout, so the long titles in "Which book is this?" cannot widen the table */
+/* Readest's synced books: a fixed layout, so the long titles in "Which book is this?" cannot widen the table */
 table.list.docs { table-layout: fixed; } table.list.docs th.num { width: 76px; } table.list.docs th.wide-only { width: 120px; }
 table.list.docs td:not(.wrap) { overflow: hidden; text-overflow: ellipsis; } table.list.docs td.wrap .mono { overflow-wrap: anywhere; }
 table.list th { font-weight: 600; color: var(--muted); font-size: 12px; background: var(--sunk); position: sticky; top: 0; user-select: none; }
@@ -333,7 +333,7 @@ textarea { min-height: 110px; resize: vertical; }
 .form label { color: var(--muted); }
 .form .full { grid-column: 1 / -1; }
 .row-actions { display: flex; gap: 6px; justify-content: flex-end; margin-top: 8px; flex-wrap: wrap; align-items: center; }
-/* G-66: a destructive button on a row of its own, under the choice; Edit all's count on its own line on a phone, so Cancel and Apply stay side by side */
+/* D88: a destructive button on a row of its own, under the choice; Edit all's count on its own line on a phone, so Cancel and Apply stay side by side */
 .row-actions.danger-row { justify-content: flex-start; margin-top: 14px; }
 @media (max-width: 520px) { #ea-count { flex-basis: 100%; } }
 .err { color: var(--bad); font-size: 12.5px; }
@@ -345,9 +345,9 @@ textarea { min-height: 110px; resize: vertical; }
 .rform label { font-size: 11.5px; color: var(--muted); display: flex; flex-direction: column; gap: 2px; }
 .rform input, .rform select { padding: 4px 7px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); font-size: 13px; width: 100%; }
 .rform .full { grid-column: 1 / -1; }
-.rform .rf-hint { font-size: 11.5px; color: var(--muted); margin-top: -2px; }     /* G-58: the date format said once */
+.rform .rf-hint { font-size: 11.5px; color: var(--muted); margin-top: -2px; }     /* the date format said once */
 @media (max-width: 760px) { .rform .nfull { grid-column: 1 / -1; } }
-.rform input[aria-invalid="true"] { border-color: var(--bad); }   /* G-17: a date after today */
+.rform input[aria-invalid="true"] { border-color: var(--bad); }   /* D91: a date after today */
 .tags { display: flex; flex-wrap: wrap; gap: 4px; }
 .tag { font-size: 12px; border: 1px solid var(--line); border-radius: 999px; padding: 0 8px; }
 .tag.genre { background: var(--accent-soft); border-color: transparent; }
@@ -383,7 +383,7 @@ details.more summary { cursor: pointer; color: var(--muted); font-size: 12.5px; 
     margin: 0 calc(-1 * max(4px, env(safe-area-inset-left, 0px)) + 4px) 18px; padding: 14px 14px 22px; }
   .lib.fullpage > .detail > .dtop { margin: -14px -14px 12px; padding: 8px 14px; }
   .lib.fullpage > .detail { display: block; } .lib.fullpage .detail .head { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 16px; }
-  .lib.fullpage .detail .head > .cov { position: static; grid-row: auto; } .lib.fullpage .detail h2 { font-size: 20px; }   /* G-49: beside the title */
+  .lib.fullpage .detail .head > .cov { position: static; grid-row: auto; } .lib.fullpage .detail h2 { font-size: 20px; }   /* beside the title */
   .scrim.on { display: block; }
   .bulkbar.behind { display: none; }
   .pd-copy-l { display: none; }
@@ -443,7 +443,7 @@ table.tv td.num, table.tv th.num { text-align: right; font-variant-numeric: tabu
 .toast .tx { border: 0; background: none; color: inherit; opacity: .7; padding: 2px 6px; font-size: 12px; }
 .toast.bad { background: var(--bad); color: var(--on-bad, #fff); }
 @media (hover: none) and (pointer: coarse) { input:not([type=checkbox]):not([type=radio]):not([type=range]), select, textarea { font-size: 16px !important; } }
-/* G-14, G-19, G-45, G-46, G-48, G-70: phones and touch screens, and contrast.
+/* D90: phones and touch screens, and contrast.
    A touch screen gets 44 px targets (as reader.html's --tap); a mouse keeps the desktop density. */
 @media (pointer: coarse) {
   .btn, .chip, .segsmall button, .xbtn, .toast button, table.list .ltitle, select, .toolbar input[type=search] { min-height: 44px; }
@@ -546,7 +546,7 @@ body.fb-pane .detail { visibility: hidden; }
 .gc-list { margin: 0; padding-left: 2.1em; max-height: 9.5em; overflow: auto; } .gc-list li { margin: 1px 0; }
 .gc-move { background: var(--warn-soft); color: inherit; border-radius: 8px; padding: 6px 8px; }
 .gcform .row-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 4px; }
-/* G-55, G-61: the filter box over the Add to … list (stays at the top while the list scrolls), a new section or collection named in the popup */
+/* the filter box over the Add to … list (stays at the top while the list scrolls), a new section or collection named in the popup */
 .bulkpop .gadd-q { position: sticky; top: -6px; z-index: 1; margin: 0 2px 4px; padding: 6px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--sunk); font-size: 13.5px; box-shadow: 0 -6px 0 var(--panel); }
 .bulkpop .bulknew { display: flex; gap: 6px; padding: 4px 2px; }
 .bulkpop .bulknew input { flex: 1; min-width: 0; padding: 6px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--sunk); font-size: 13.5px; }
@@ -825,7 +825,7 @@ function save(key, v) { try { localStorage.setItem("ml-" + key, JSON.stringify(v
 const langName = c => c ? (LIB.languages[c] || c) : "";
 // Messages stack at the bottom (three at most, above the selection bar): each can be dismissed, stays while pointed
 // at, and can carry an action (Undo). Errors stay longer. Screen readers get them through the live regions.
-// A later message pushes out the oldest plain one, never one with an action (G-64: an Undo stays its 8 s; with more
+// A later message pushes out the oldest plain one, never one with an action (D88: an Undo stays its 8 s; with more
 // than three of those the oldest goes), and a message that states a consequence ("…: …") stays as long as one with an action.
 function toast(msg, bad, action) {
   const live = $(bad ? "alertlive" : "live"), said = action ? `${msg}. ${action.label}: in the message at the bottom.` : msg;
@@ -849,14 +849,14 @@ function toast(msg, bad, action) {
   run();
 }
 const lastToast = () => $("toasts").lastElementChild?.firstChild?.textContent || "";
-// Dates (G-65): one full form, "5 Mar 2015" / "Mar 2015" / "2015" as precise as recorded, and one short form, "5 Mar",
+// Dates: one full form, "5 Mar 2015" / "Mar 2015" / "2015" as precise as recorded, and one short form, "5 Mar",
 // with the year when it is not this one; times in the browser's zone. Form fields keep yyyy-mm-dd (partial).
 const isoPart = (d, p) => p === "year" ? d.slice(0, 4) : p === "month" ? d.slice(0, 7) : d.slice(0, 10);
 function fmtDate(d, p) { return d ? fmtKey(isoPart(String(d), p)) : ""; }
 function fmtShort(iso) { const d = new Date(iso); return d.getDate() + " " + MONTHS[d.getMonth()] + (d.getFullYear() === new Date().getFullYear() ? "" : " " + d.getFullYear()); }
 function fmtStamp(iso) { const d = new Date(iso); return fmtKey(localDay(d)) + ", " + String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"); }
 function partial(d, p) { return d ? isoPart(String(d), p) : ""; }
-// a day in the browser's zone; a reading or watch can't start or end after today (G-17)
+// a day in the browser's zone; a reading or watch can't start or end after today (D91)
 const localDay = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const futureDate = t => !!t && t > localDay().slice(0, t.length);
 
@@ -870,7 +870,7 @@ document.addEventListener("error", e => {
 // something typed or open that a full redraw would throw away
 const editingNow = () => st.tableEdit || st.editing || st.readingEdit || st.editReview || st.findEdit || st.confirmTrash || st.fpane
   || String(st.selected || "").startsWith("__") || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || "");
-// G-20: a page on screen follows edits made on another device: it asks again on focus, on coming back and every few
+// D89: a page on screen follows edits made on another device: it asks again on focus, on coming back and every few
 // minutes while shown (an unchanged library is a 304 of a few hundred bytes), never while hidden. RECHECK.every and
 // .gap are the timer and the least time between two asks (a check lowers them, then calls armRecheck).
 const RECHECK = {every: 180e3, gap: 15e3, last: 0, t: 0, busy: false};
@@ -918,13 +918,13 @@ const serverApi = {
     if (!r.ok) throw new Error(j.error || "HTTP " + r.status); return j;
   },
   session() { return this.get("api/session"); },
-  // G-1: /api/health answers 503 when a check fails: its checks are read either way
+  // /api/health answers 503 when a check fails: its checks are read either way
   async health() {
     const r = await reach("api/health", {credentials: "same-origin"}), j = await r.json().catch(() => null);
     if (!j || !Array.isArray(j.checks)) throw new Error("HTTP " + r.status); return j;
   },
   // the library: its ETag is kept (to tell a changed library), and a copy goes to the browser's cache for the next visit
-  // (again when it changed, or now and then for its time); early: the request the page's head already made (G-73);
+  // (again when it changed, or now and then for its time); early: the request the page's head already made;
   // known: the ETag the page has, so an unchanged library (a 304 underneath) is not read again and gives null
   async library(early, known) {
     const r = await reach("api/library", {credentials: "same-origin"}, early);
@@ -1020,7 +1020,7 @@ const canEdit = () => PREVIEW ? true : !!(SESSION.owner && SESSION.unlockedUntil
 // ------------------------------------------------------------- loading
 // A return visit draws the library kept from the last one at once (read-only until the server answers, then the
 // server's copy replaces it); without the server, that copy stays, marked offline.
-// G-72: the copy says which shape of the library wrote it (LIBCOPY_V: raise it when /api/library changes shape) and
+// D89: the copy says which shape of the library wrote it (LIBCOPY_V: raise it when /api/library changes shape) and
 // when; a copy of another shape is not used (an older one drew an empty list offline). Rows merged in later are
 // written into it too (keepCopySoon, after a pause), and the offline line says how old it is.
 const LIBCACHE = "ml-library-v1", LIBCOPY_V = "2", COPY = {etag: null, at: 0, kept: 0, t: 0, wait: 2000};
@@ -1046,9 +1046,9 @@ function keepCopySoon() {
 }
 let BOOT_ITEM = decodeURIComponent((location.hash.match(/^#(?:item|page)=(.+)$/) || [])[1] || "");   // a link or reload into a book
 let BOOT_FULL = /^#page=/.test(location.hash);                                                          // ... as a page (D72)
-let BOOT_DRAFTS = true;                                    // rows typed before a reload come back once (G-50)                                                          // ... as a page (D72)
+let BOOT_DRAFTS = true;                                    // rows typed before a reload come back once                                                          // ... as a page (D72)
 async function refresh(keepDetail) {
-  const early = window.ML_EARLY; window.ML_EARLY = null;                // the first time: the head's request (G-73)
+  const early = window.ML_EARLY; window.ML_EARLY = null;                // the first time: the head's request
   const live = Promise.all([api.session(), api.library(early)]);       // the server first; the kept copy meanwhile
   let settled = false; live.then(() => { settled = true; }, () => { settled = true; });
   const useCopy = c => { LIB = c; OFFLINE_COPY = true; settleShelf(); };
@@ -1072,7 +1072,7 @@ async function refresh(keepDetail) {
       if (BOOT_FULL) fullOpen(); }
     BOOT_FULL = false;
   }
-  if (BOOT_DRAFTS) { BOOT_DRAFTS = false; restoreDrafts(); }       // once: rows typed before a reload (G-50)
+  if (BOOT_DRAFTS) { BOOT_DRAFTS = false; restoreDrafts(); }       // once: rows typed before a reload
 }
 // the shelf an item is on, as a search hit puts it (its kind, its section, no filter that hides it); false if gone
 function showItem(id) {
@@ -1276,7 +1276,7 @@ function shelfItems() {
     : list.filter(i => !hiddenItem(i));                                          // a collection: all but Archive / Test
 }
 const visibleItems = () => shelfItems().filter(i => fMatch(i));
-// series with a season not watched yet (G-15): more seasons than watched or abandoned ones
+// series with a season not watched yet: more seasons than watched or abandoned ones
 const seasonsLeft = i => !!i.seasonWatches && i.seasons > i.seasonWatches.done + (i.seasonWatches.dropped || 0);
 const statusQ = i => (st.filter === "all" || (st.filter === "seasonsleft" ? seasonsLeft(i) : i.status === st.filter)) && (!st.q.trim() || fold(allTitles(i) + " " + i.authors + " " + i.genres.join(" ") + " " + (i.coll?.name || "")).includes(fold(st.q.trim())));
 const filtered = list => list.filter(statusQ);
@@ -1421,7 +1421,7 @@ const collMakers = films => [...new Set(films.flatMap(f => (f.authors || "").spl
 const groupItems = gid => LIB.items.filter(i => i.coll?.id === gid).sort(byPos);
 const groupOf = gid => (LIB.groups || []).find(g => g.id === gid);
 // the words (D80): "Series" in a book's own context, "book series" where TV series can show too; films always say
-// "film collection" (G-56: "collection" alone is the left pane's)
+// "film collection" ("collection" alone is the left pane's)
 const GWORD = {book: ["series", "book series", "Series", "Book series"], movie: ["film collection", "film collection", "Film collection", "Film collection"]};
 const gword = (kind, form = 0) => (GWORD[kind] || GWORD.movie)[form];
 const doneWord = kind => kind === "book" ? "read" : "watched";
@@ -1573,11 +1573,11 @@ function renderBulk() {
   const n = st.sel.size;
   if (!(st.sec === "database" && canEdit() && !st.tableEdit && n && st.view !== "trash")) { bar?.remove(); closeBulkPop(); $("toasts").classList.remove("above"); $("lib")?.classList.remove("bulkpad"); return; }
   $("toasts").classList.add("above");
-  const lib = $("lib");                // the shelf ends the bar's height higher (G-48); a new #lib takes the last height measured
+  const lib = $("lib");                // the shelf ends the bar's height higher; a new #lib takes the last height measured
   if (lib) { lib.classList.add("bulkpad"); if (!lib.style.getPropertyValue("--bulk-h")) lib.style.setProperty("--bulk-h", $("toasts").style.getPropertyValue("--bulk-h")); }
   if (!bar) { bar = document.createElement("div"); bar.id = "bulkbar"; bulkWatch?.observe(bar); bar.classList.toggle("behind", sheetOn()); bar.className = "bulkbar"; bar.setAttribute("role", "toolbar"); bar.setAttribute("aria-label", "Actions on the selection"); document.body.append(bar); }
   const archived = st.section && sectionOf(st.section)?.kind === "archive", done = LABEL[st.kind].completed;
-  const all = !st.listMode && SHOWN.length && SHOWN.every(i => st.sel.has(i.id));   // a phone's All (G-14, D84): in the bar, not far along the page bar
+  const all = !st.listMode && SHOWN.length && SHOWN.every(i => st.sel.has(i.id));   // a phone's All (D90, D84): in the bar, not far along the page bar
   bar.innerHTML = `<b>${n} selected</b>
     ${st.listMode ? "" : `<button class="btn small" id="bulk-all" title="Select everything shown" ${all ? "disabled" : ""}>All ${SHOWN.length}</button>`}
     <button class="btn small" data-bulk="status">Mark as ${esc(done.toLowerCase())}</button>
@@ -1591,7 +1591,7 @@ function renderBulk() {
     <button class="xbtn" data-bulk="clear" aria-label="Clear the selection" style="float:none">✕</button>`;
 }
 function closeBulkPop() { $("bulkpop")?.remove(); }
-// G-69: a popup or Edit all closed by Escape, ✕, Cancel or a click outside gives the focus back to the bar's button
+// a popup or Edit all closed by Escape, ✕, Cancel or a click outside gives the focus back to the bar's button
 // that opened it (found again by its data-bulk: the bar is redrawn on every selection change)
 let bulkFrom = null;
 const bulkRefocus = () => { const b = bulkFrom && $("bulkbar")?.querySelector(`[data-bulk="${bulkFrom}"]`); if (b) b.focus({preventScroll: true}); };
@@ -1603,7 +1603,7 @@ function bulkPop(btn, html) {
   pop.style.top = Math.max(8, r.top - pop.offsetHeight - 6) + "px";
   pop.querySelector("button")?.focus();
 }
-// G-61: a new section or collection named in the bar's Move to / Add to collection (the phone has no left-pane fields)
+// a new section or collection named in the bar's Move to / Add to collection (the phone has no left-pane fields)
 function bulkNewForm(btn) {
   const what = btn.dataset.bulknew, f = document.createElement("form");
   f.id = "bulknew"; f.className = "bulknew"; f.dataset.what = what;
@@ -1618,7 +1618,7 @@ function bulkNewForm(btn) {
 // (each for exactly the items its action changed; what it could not put back is said)
 const undoSaid = (r, msg) => r.errors?.length ? toast(`${msg}: ${r.done} back, ${r.errors.length} not (${r.errors.slice(0, 2).map(e => e.title + ": " + e.error).join("; ")})`, true) : toast(msg);
 const focusUndo = () => { if (document.activeElement === document.body || !document.activeElement) $("toasts").lastElementChild?.querySelector(".tact")?.focus({preventScroll: true}); };
-// G-60 (D53): Delete section's Undo makes the section again (the API has no restore of a deleted section yet): the
+// D88: Delete section's Undo makes the section again (the API has no restore of a deleted section yet): the
 // same name, its place among the sections, and the items that were in it (one in the trash then is not put back)
 const undoSectionDelete = (name, at, items) => () => act(async () => {
   const s = await api.newSection(name), order = (LIB.sections || []).filter(x => x.kind === "manual" && x.id !== s.id).map(x => x.id);
@@ -1639,7 +1639,7 @@ function undoSections(was) {          // was: [[id, its section before]]
     LIB = await api.library(); render(); undoSaid(r, "Undone");
   }, null, "undo:" + was.map(w => w[0]).join(","));
 }
-// G-18 (D53): Undo of Mark as read / watched, Edit all… and Add to collection… (and the panel's status). The answer
+// D88: Undo of Mark as read / watched, Edit all… and Add to collection… (and the panel's status). The answer
 // does not say what each item had, so the page keeps it: the rows (Edit all's fields), the collection's members, and
 // the readings of those whose status or read date changes, read again right after the action (which tells the readings
 // it made or changed; one added later is left alone). Undo deletes or puts back those readings, then the status (when
@@ -1699,14 +1699,14 @@ async function bulkRun(body, okMsg, keep) {
   const f = body.fields || {}, rows = new Map(items.map(id => [id, LIB.items.find(i => i.id === id)]).filter(x => x[1]));
   const coll = body.shelf || f.collection, had = new Set(coll && LIB.shelves.find(s => s.id === coll)?.items || []);
   await act(async () => {
-    const reads = body.action === "status" || f.status || f.ended      // G-18: the readings Undo needs, before and right after
+    const reads = body.action === "status" || f.status || f.ended      // D88: the readings Undo needs, before and right after
       ? await readingsOf(items.filter(id => f.ended || rows.get(id)?.status !== (body.status || f.status))) : null;
     const r = await api.bulk(Object.assign({items}, body)), ok = doneIds(items, r);
     const after = reads && readingsOf([...reads.keys()].filter(id => ok.includes(id))); after?.catch(() => {});
     const undo = !ok.length ? null : body.action === "trash" ? undoTrash(ok)
       : ["section", "archive", "unarchive"].includes(body.action) ? undoSections(before.filter(([id]) => ok.includes(id)))
       : body.action === "status" && !reads.size ? null : undoWrites(ok, {reads, after, rows: body.action === "edit" ? rows : null, fields: f, coll, added: ok.filter(id => !had.has(id))});
-    // one form for counts (G-64): "2 moved to the trash"
+    // one form for counts (D88): "2 moved to the trash"
     const what = body.action === "collection" && LIB.shelves.find(s => s.id === coll) ? "added to " + LIB.shelves.find(s => s.id === coll).name : okMsg[0].toLowerCase() + okMsg.slice(1);
     LIB = await api.library();
     if (!keep) st.sel.clear();
@@ -1912,13 +1912,13 @@ document.addEventListener("dblclick", e => {
   const g = e.target.closest?.(".colgrip"); if (!g) return;
   const t = g.closest("table"); fixCols(t, load("colw-" + st.kind, {})); fitCol(t, g.parentElement); saveColWidths(t);
 });
-// a row's delete button: moves it to the trash at once, with Undo in the message (D53, G-63: no second click)
+// a row's delete button: moves it to the trash at once, with Undo in the message (D88: no second click)
 const listDel = i => `<button class="btn small" data-del="${i.id}" data-delkey="${i.id}" title="Move to the trash (Undo right after)" aria-label="Move ${esc(i.title)} to the trash">🗑</button>`;
 const smallCover = url => url && !url.startsWith("data:") ? url.replace(/-320\.jpg$/, "-160.jpg") : url;   // a list row shows 24x36
 const listCover = i => `<button class="lcov" data-open="${i.id}" aria-label="Open ${esc(i.title)}" title="Open the details">${coverSrc(i.cover) ? `<img src="${BADCOV.has(smallCover(coverSrc(i.cover))) ? coverSrc(i.cover) : smallCover(coverSrc(i.cover))}" alt="" loading="lazy" decoding="async">` : `<span class="noimg"></span>`}</button>`;
 // the date of the last finished reading / watch, as precise as it was recorded
 const lastRead = i => { const r = (i.reads || []).at(-1); return r ? String(r[0]).slice(0, r[1] === "year" ? 4 : r[1] === "month" ? 7 : 10) : ""; };
-// the Date read sort (G-13): that date as a number, 20250305; a month or a year alone sorts at its start
+// the Date read sort: that date as a number, 20250305; a month or a year alone sorts at its start
 const lastReadKey = i => { const r = lastRead(i); return r ? +r.replace(/-/g, "").padEnd(8, "0") : i.year != null ? i.year * 10000 : -1; };
 // where the last watch was (what the Where cell edits): the last dated watch's place, else the only place recorded
 const lastWhere = i => (i.reads || []).at(-1)?.[4] || ((i.platforms || []).length === 1 ? i.platforms[0] : "");
@@ -1988,7 +1988,7 @@ function rowChanges(i, tr) {
   }
   for (const [k, o] of [["item", item], ["edition", edition], ["entry", entry]]) if (Object.keys(o).length) body[k] = o;
   const ended = v("ended").trim(), dated = ended && ended !== lastRead(i);
-  // a new date goes with Read (G-47): the status is sent with it, so the row is saved as it shows
+  // a new date goes with Read (D91): the status is sent with it, so the row is saved as it shows
   const status = dated && v("status") !== "dropped" ? "completed" : v("status") !== i.status ? v("status") : null;
   return {body: Object.keys(body).length ? body : null, status, ended: dated ? ended : null, platform};
 }
@@ -1999,7 +1999,7 @@ async function saveEnded(i, ended) {
 }
 async function saveTable() {
   toggleCatPop(false);
-  // a date that can't be saved (after today, G-17) stops the save before anything is sent: no row half saved
+  // a date that can't be saved (after today, D91) stops the save before anything is sent: no row half saved
   const late = grows().map(tr => [tr, gel(tr, "ended")?.value.trim()]).filter(([tr, t]) => t && t !== lastRead(gitem(tr)))
     .map(([tr, t]) => [tr, gparse(tr, "ended", t).err]).filter(([, err]) => err);
   if (late.length) { for (const [tr, err] of late) { const td = gel(tr, "ended").closest("td"); td.classList.add("bad"); td.title = err; }
@@ -2079,7 +2079,7 @@ function gmark(tr, c) {
   const now = c === "title" ? el.value.trim() : c === "authors" ? splitList(el.value, /[;,]/).join(", ") : graw(tr, c);
   el.closest("td").classList.toggle("dirty", c === "cats" ? gnorm(st.rowCats[i.id] || []) !== gnorm(i.genres) : now !== gorig(i, c));
 }
-// a new read/watched date wins over the status (G-47): the row turns Read (Watched) before Save, tinted like any
+// a new read/watched date wins over the status (D91): the row turns Read (Watched) before Save, tinted like any
 // change, and is saved so; "to read again" is set in the panel. Cleared again, the row's own status comes back.
 function gDateWins(tr) {
   const i = tr && gitem(tr), s = gel(tr, "status"), t = gel(tr, "ended")?.value.trim(); if (!i || !s || t == null) return;
@@ -2101,7 +2101,7 @@ function gridDrafts() {
   return d;
 }
 const hasDrafts = () => st.tableEdit && (!!document.querySelector("table.list td.dirty") || Object.keys(st.drafts || {}).length > 0);
-// G-50: typed Edit rows, or text changed in the panel's open form, ask before the page goes (a reload, a closed tab;
+// typed Edit rows, or text changed in the panel's open form, ask before the page goes (a reload, a closed tab;
 // Safari on the Mac asks, on iOS mostly not), and the typed rows are kept for this tab, so a reload brings them back
 const fieldChanged = f => f.type === "checkbox" || f.type === "radio" ? f.checked !== f.defaultChecked
   : f.tagName === "SELECT" ? (f.multiple ? [...f.options].some(o => o.selected !== o.defaultSelected)
@@ -2309,7 +2309,7 @@ function togList(facet, rows, f, cls = "") {
 }
 const COUNTRY = typeof Intl.DisplayNames === "function" ? new Intl.DisplayNames(["en"], {type: "region"}) : null;
 const countryName = c => { try { return (COUNTRY && c ? COUNTRY.of(c) : c) || c || "Not recorded"; } catch (e) { return c; } };
-// G-67: the pane takes the focus when it opens (Tab stays inside it: keepTab) and a redraw puts it back on the same
+// the pane takes the focus when it opens (Tab stays inside it: keepTab) and a redraw puts it back on the same
 // control, found by its id, its data-* attributes, else its place among its kind
 function fpFocusKey(p) {
   const a = document.activeElement; if (!p || a === p || !p.contains(a)) return null;
@@ -2485,7 +2485,7 @@ async function openDetail(id, quiet, fromHistory) {
   try { d = await api.detail(id); } catch (e) { d = {error: e.message}; }
   if (st.selected !== id) return;                    // another book was opened meanwhile
   st.detail = d;
-  // G-20: the fresh detail holds its row: an edit made on another device reaches the card too, not only the panel
+  // D89: the fresh detail holds its row: an edit made on another device reaches the card too, not only the panel
   const old = !d.error && LIB.items.find(i => i.id === id), row = old && (d.genreIds || []).every(g => (LIB.categories || []).some(c => c.id === g))
     && Object.fromEntries(Object.keys(old).map(k => [k, d[k] === undefined ? old[k] : d[k]]));
   if (row && Object.keys(row).some(k => JSON.stringify(row[k]) !== JSON.stringify(old[k]))) {
@@ -2745,7 +2745,7 @@ function versionHtml(d, edit) {
     ${fine ? `<span class="muted">${esc(fine)}</span>` : fromRead ? `<span class="muted">last read as ${esc(versionLabel(fromRead).toLowerCase())}</span>` : !cur ? `<span class="muted">not set</span>` : ""}</div>`;
 }
 const mediumLabel = m => (FORMATS.find(f => f[0] === m)?.[1] || m || "").toLowerCase();
-// where a reading or watch came from (D47), unless that is the place it was watched ("on Netflix" from Netflix's export: G-57)
+// where a reading or watch came from (D47), unless that is the place it was watched ("on Netflix" from Netflix's export)
 const srcChip = (r, kind) => { const s = SRC[r.source] || r.source;
   return !r.source || r.source === "owner" || r.platform && (r.source === r.platform || fold(s) === fold(platformName(r.platform))) ? ""
     : `<span class="src" title="This ${SCREEN(kind) ? "watch" : "reading"} was imported from ${esc(s)}">from ${esc(s)}</span>`; };
@@ -2923,7 +2923,7 @@ function editForm(d) {
 }
 function historyHtml(h, kind) {
   if (!h.length) return `<span class="muted">No changes recorded.</span>`;
-  // in words (G-52): statuses as labelled, formats and places by name, stamps and dates in the browser's zone
+  // in words: statuses as labelled, formats and places by name, stamps and dates in the browser's zone
   const word = (k, v) => k === "status" || k === "state" ? statusLabel(kind, v) : k === "format" || k === "medium" ? FORMATS.find(f => f[0] === v)?.[1] || v
     : k === "platform" ? platformName(v) : k === "source" ? SRC[v] || v : /_at$/.test(k) && !isNaN(Date.parse(v)) ? fmtStamp(v)
     : /_on$/.test(k) && /^\d{4}-\d{2}-\d{2}$/.test(v) ? fmtDate(v) : v;
@@ -2990,7 +2990,7 @@ async function afterItemChange(detail, full) {
 }
 const splitList = (s, sep) => s.split(sep).map(x => x.trim()).filter(Boolean);
 document.addEventListener("click", async e => {
-  // a row's delete button: moves it to the trash at once; Undo is in the message (D53, G-63)
+  // a row's delete button: moves it to the trash at once; Undo is in the message (D88)
   const del = e.target.closest?.("[data-del]");
   if (del) {
     e.preventDefault(); e.stopPropagation();
@@ -3005,7 +3005,7 @@ document.addEventListener("click", async e => {
       render(); toast(ids.length > 1 ? r.done + " moved to the trash" : "Moved to the trash", !!r.errors.length, ok.length ? {label: "Undo", run: undoTrash(ok)} : null); focusUndo(); });
     return;
   }
-  if (e.target.matches?.("label.lhit")) return;                 // the browser clicks its check next (G-19)
+  if (e.target.matches?.("label.lhit")) return;                 // the browser clicks its check next (D90)
   const t = e.target.closest("button, [data-id], input[type=checkbox]"); if (!t) return;
   if (st.pending && (/-cancel$|^d-trash-no$|^key-lock$/.test(t.id) || t.dataset.purgecancel)) { st.pending = null; st.unlockMsg = ""; }
   if (t.dataset.scrim) { if (editingNow() && !confirm("Close it and lose what you typed?")) return; closeDetail(); return; }
@@ -3093,7 +3093,7 @@ document.addEventListener("click", async e => {
   if (t.dataset.purgecancel) { st.confirmPurge = null; renderTrash(); return; }
   if (t.dataset.purge) { await act(async () => { await api.purgeItem(t.dataset.purge); st.trash = null; st.confirmPurge = null; LIB = await api.library(); render(); }, "Deleted for good", "purge:" + t.dataset.purge); return; }
   if (t.id === "d-trash") { const tid = st.selected; await act(async () => { await api.trashItem(tid); st.selected = null; st.detail = null; st.confirmTrash = false; LIB = await api.library(); render();
-    toast("Moved to the trash", false, {label: "Undo", run: undoTrash([tid])}); focusUndo(); }); return; }    // no asking: Undo is in the message (D53, G-63)
+    toast("Moved to the trash", false, {label: "Undo", run: undoTrash([tid])}); focusUndo(); }); return; }    // no asking: Undo is in the message (D88)
   if (t.id === "fl-findset") { if (!canEdit()) return act(GATE); st.findEdit = !st.findEdit; renderDetail(); if (st.findEdit) $("fd-url")?.focus(); return; }
   if (t.id === "fd-cancel") { st.findEdit = false; renderDetail(); return; }
   if (t.id === "fd-save" || t.id === "fd-reset") { const body = t.id === "fd-reset" ? {reset: true} : {url: $("fd-url").value, label: $("fd-label").value};
@@ -3147,7 +3147,7 @@ document.addEventListener("click", async e => {
     const b = catBtn(); if (b) b.textContent = (st.rowCats[st.catRow].join(", ") || "—") + " ▾"; return; }
   if (t.id === "d-close") return closeDetail();
   const id = st.selected;
-  if (t.dataset.status) { const was = st.detail?.id === id ? new Map([[id, {status: st.detail.status, readings: st.detail.readings || []}]]) : null;     // G-18: Undo
+  if (t.dataset.status) { const was = st.detail?.id === id ? new Map([[id, {status: st.detail.status, readings: st.detail.readings || []}]]) : null;     // D88: Undo
     await act(async () => { await afterItemChange(await api.status(id, t.dataset.status)); const d = st.detail;
       toast("Status saved", false, was && d?.id === id && d.status !== was.get(id).status ? {label: "Undo", run: undoWrites([id], {reads: was, after: Promise.resolve(new Map([[id, {status: d.status, readings: d.readings || []}]]))})} : null); }); return; }
   if (t.dataset.version) { const on = t.getAttribute("aria-pressed") === "true", code = on ? null : VERSIONS.find(x => x[0] === t.dataset.version)[2];
@@ -3212,7 +3212,7 @@ document.addEventListener("submit", async e => {
     await act(async () => { const r = await api.newSection(name); LIB = await api.library(); st.section = r.id; st.shelf = allShelf(st.kind)?.id; st.view = "shelf"; st.selected = null; render(); }, "Section created", "new-section"); return; }
   if (f.id === "sectionform") { await act(async () => { await api.editSection(st.section, {name: $("sc-name").value}); LIB = await api.library(); st.selected = null; render(); }, "Renamed"); return; }
   if (f.id === "editall-form") { const fields = editAllFields(); if (!Object.keys(fields).length) { toast("Nothing filled in: nothing to change", true); return; }
-    if (futureDate(fields.ended)) { toast((SCREEN(st.kind) ? "Watched" : "Read") + " on: not in the future.", true); $("ea-ended").focus(); return; }   // G-17
+    if (futureDate(fields.ended)) { toast((SCREEN(st.kind) ? "Watched" : "Read") + " on: not in the future.", true); $("ea-ended").focus(); return; }   // D91
     $("editall")?.remove(); return bulkRun({action: "edit", fields}, "Updated", true); }
   if (f.id === "gc-form") return groupCreate($("gc-name").value.trim());
   if (f.id === "sc-form") return sugCreate($("sc-name").value.trim(), [...f.querySelectorAll("[data-scbook]")].filter(c => c.checked).map(c => c.dataset.scbook), f.dataset.sskey);
@@ -3223,7 +3223,7 @@ document.addEventListener("submit", async e => {
     await act(async () => { const r = await api.newShelf(name, st.kind); LIB = await api.library(); st.shelf = r.id; render(); }, "Collection created", "new-shelf"); return; }
   if (f.id === "rform") {
     const body = {state: $("rf-state").value, started: $("rf-started").value.trim(), ended: $("rf-ended").value.trim(), note: $("rf-note").value.trim()};
-    const late = [["started", "rf-started", "Started"], ["ended", "rf-ended", "Finished"]].find(([k]) => futureDate(body[k]));   // G-17
+    const late = [["started", "rf-started", "Started"], ["ended", "rf-ended", "Finished"]].find(([k]) => futureDate(body[k]));   // D91
     for (const x of ["rf-started", "rf-ended"]) $(x).removeAttribute("aria-invalid");
     if (late) { $(late[1]).setAttribute("aria-invalid", "true"); $(late[1]).focus(); toast(late[2] + ": not in the future.", true); return; }
     if ($("rf-lang")) Object.assign(body, {lang: $("rf-lang").value, medium: $("rf-medium").value});
@@ -3427,7 +3427,7 @@ function groupAddPop(btn) {
     return `<button data-gadd="${g.id}" id="gadd-${g.id}">${esc(g.name)} <span class="muted">${g.n} ${noun(kind, g.n)}${away ? ` · ${away} move${away === 1 ? "s" : ""} from another` : ""}</span></button>`; }).join("")
     + `<p class="muted" id="gadd-none" style="margin:6px 8px;font-size:12px" hidden>No ${w} matches.</p>`
     + `<p class="muted" style="margin:6px 8px;font-size:12px">They go in where their dates belong; the ${gword(kind)}'s panel changes the order.</p>`);
-  // G-55: the list filtered as the filter box does (accents and case ignored); Enter adds to the first one shown
+  // the list filtered as the filter box does (accents and case ignored); Enter adds to the first one shown
   const q = $("gadd-q"), names = new Map(gs.map(g => [g.id, fold(g.name)]));
   q.addEventListener("input", () => { const v = fold(q.value.trim()); let n = 0;
     for (const b of $("bulkpop").querySelectorAll("[data-gadd]")) { b.hidden = !!v && !names.get(b.dataset.gadd).includes(v); n += !b.hidden; }
@@ -3866,7 +3866,7 @@ function goHit(h) {
     else if (k >= 0 && tb) scrollTo({top: scrollY + tb.getBoundingClientRect().top + k * LWIN.rowH - innerHeight / 2});
   }, 50);
 }
-// G-67, G-69: Tab and Shift+Tab go round inside Edit all or an open filter pane (both aria-modal)
+// Tab and Shift+Tab go round inside Edit all or an open filter pane (both aria-modal)
 function keepTab(e, box) {
   const fs = [...box.querySelectorAll("button, input:not([type=hidden]), select, textarea, a[href], [tabindex]:not([tabindex='-1'])")].filter(x => !x.disabled && x.getClientRects().length);
   const k = fs.indexOf(document.activeElement);
@@ -3997,10 +3997,10 @@ setInterval(() => {
 }, 30000);
 
 // ---------------------------------------------------------------- health
-// G-1 (DESIGN §5.8): the server's health checks in the top bar, locked or not: a quiet dot when every check passes,
+// DESIGN §5.8: the server's health checks in the top bar, locked or not: a quiet dot when every check passes,
 // red with how many fail when some do (their names in its title and in the list it opens, failing first). On the
 // phone the bar has no room for the dot: all well shows nothing there, a failure takes a row of its own. Read on
-// load, on focus (at most once a minute) and every 10 minutes. G-12: the revision the server runs, when it says.
+// load, on focus (at most once a minute) and every 10 minutes. The revision the server runs, when it says.
 let HEALTH = null, healthAt = 0, healthOpen = false;
 async function loadHealth() {
   healthAt = Date.now();
@@ -4409,7 +4409,7 @@ function when(iso) {
   if (mins < 1) return "just now"; if (mins < 60) return mins + " min ago"; if (mins < 24 * 60) return Math.round(mins / 60) + " h ago";
   return fmtShort(d);
 }
-// G-1: an ok run older than the health check's 3 hours means the hourly job stopped: the pill warns, as /api/health does
+// an ok run older than the health check's 3 hours means the hourly job stopped: the pill warns, as /api/health does
 const runOkPill = run => Date.now() - new Date(run.at) > 3 * 3600e3
   ? `<span class="pill warn" title="No run in the last 3 hours: the hourly job may have stopped">last run ${esc(when(run.at))} · late</span>`
   : `<span class="pill ok">last run ${esc(when(run.at))}</span>`;

@@ -81,7 +81,7 @@ const clearPicks = p => p.evaluate(() => { st.sel.clear(); selChanged(); });
     if (touch) ok(!tooSmall(T).length, `${tag}: the page bar's controls are at least 44 px tall: ${tooSmall(T).join(', ') || 'all'}`);
     else ok(T['filter-btn'][0][1] < 32 && T.chip[0][1] < 32 && T['lay-grid'][0][1] < 32, `${tag}: with a mouse the bar keeps its density ${JSON.stringify({f: T['filter-btn'], c: T.chip[0], l: T['lay-grid']})}`);
 
-    // ---- G-45: a filter that empties the shelf does not move the page bar
+    // ---- a filter that empties the shelf does not move the page bar
     const top0 = (await box(p, '#dbhead')).t;
     await p.fill('#filter-q', 'zq-nothing-matches-this-qz'); await p.waitForTimeout(400);
     await p.evaluate(() => scrollTo(0, 0)); await p.waitForTimeout(150);
