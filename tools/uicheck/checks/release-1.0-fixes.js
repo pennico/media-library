@@ -11,7 +11,9 @@ const books = async p => { await p.evaluate(() => { document.getElementById('kin
   const errs = [];
   const p = await ctx.newPage(); p.on('pageerror', e => errs.push(e.message));
   await p.goto(BASE); await p.waitForSelector('#grid .book, table.list tbody tr'); await unlock(p); await books(p);
-  const id = await p.evaluate(() => document.querySelectorAll('#grid > .book')[3].dataset.id);
+  // the cards of one book each (a book series' card is several books, its id c:<id>)
+  const plain = () => p.evaluate(() => [...document.querySelectorAll('#grid > .book:not(.group)')].map(e => e.dataset.id));
+  const id = (await plain())[3];
   // a link into a book: closing it stays on the console
   const q = await ctx.newPage(); q.on('pageerror', e => errs.push(e.message));
   await q.goto('about:blank'); await q.goto(BASE + '#item=' + encodeURIComponent(id)); await q.waitForSelector('#grid .book'); await q.waitForTimeout(1500);
@@ -37,7 +39,7 @@ const books = async p => { await p.evaluate(() => { document.getElementById('kin
     'after a chip and a size change, every cover has the drawn width');
   await p.click('#size-m');
   // Undo: only what the action did, and two at once
-  const [x, y] = await p.evaluate(() => [...document.querySelectorAll('#grid > .book')].slice(5, 7).map(e => e.dataset.id));
+  const [x, y] = (await plain()).slice(5, 7);
   await p.hover('#b-' + x); await p.click(`#b-${x} .selbox`); await p.click('#b-' + y);
   await p.evaluate(async i => { await api.trashItem(i); }, x);              // trashed meanwhile from somewhere else
   await p.click('#bulkbar [data-bulk=trash]'); await p.waitForTimeout(700);
@@ -46,7 +48,7 @@ const books = async p => { await p.evaluate(() => { document.getElementById('kin
   ok(await p.evaluate(([x, y]) => !LIB.items.some(i => i.id === x) && LIB.items.some(i => i.id === y), [x, y]), 'Undo brings back only what its action trashed');
   await p.evaluate(async i => { await api.restoreItem(i); LIB = await api.library(); render(); }, x);
   await p.evaluate(() => { st.sel.clear(); renderDatabase(); });
-  const [a1, a2] = await p.evaluate(() => [...document.querySelectorAll('#grid > .book')].slice(8, 10).map(e => e.dataset.id));
+  const [a1, a2] = (await plain()).slice(8, 10);
   for (const i of [a1, a2]) { await p.evaluate(i => { st.sel = new Set([i]); renderDatabase(); }, i); await p.click('#bulkbar [data-bulk=trash]'); await p.waitForTimeout(500); }
   await p.evaluate(() => { const u = [...document.querySelectorAll('#toasts .tact')]; u.forEach(b => b.click()); });
   await p.waitForTimeout(1500);
@@ -64,7 +66,7 @@ const books = async p => { await p.evaluate(() => { document.getElementById('kin
   const ph = await b.newContext({ extraHTTPHeaders: {"Tailscale-User-Login": LOGIN}, viewport: {width: 390, height: 844}, deviceScaleFactor: 3, isMobile: true, hasTouch: true});
   const m = await ph.newPage(); m.on('pageerror', e => errs.push('phone: ' + e.message));
   await m.goto(BASE); await m.waitForSelector('#grid .book, table.list tbody tr'); await unlock(m); await books(m);
-  await m.evaluate(() => document.querySelectorAll('#grid > .book')[2].click()); await m.waitForTimeout(2300);
+  await m.evaluate(() => document.querySelectorAll('#grid > .book:not(.group)')[2].click()); await m.waitForTimeout(2300);
   await m.evaluate(() => document.getElementById('rv-edit')?.click() || document.querySelector('[id^=rv-]')?.click());
   await m.evaluate(() => { st.editReview = true; });
   let asked = false; m.once('dialog', d => { asked = true; d.dismiss(); });
@@ -72,7 +74,7 @@ const books = async p => { await p.evaluate(() => { document.getElementById('kin
   ok(asked && await m.evaluate(() => !!st.selected), 'phone: a tap on the backdrop asks before closing over an open form (and stays when told no)');
   await m.evaluate(() => { st.editReview = false; closeDetail(); });
   await m.waitForTimeout(400);
-  await m.evaluate(() => { st.sel = new Set([...document.querySelectorAll('#grid > .book')].slice(0, 3).map(e => e.dataset.id)); renderDatabase(); });
+  await m.evaluate(() => { st.sel = new Set([...document.querySelectorAll('#grid > .book:not(.group)')].slice(0, 3).map(e => e.dataset.id)); renderDatabase(); });
   await m.evaluate(() => toast('A message while the bar is up'));
   await m.waitForTimeout(300);
   const geo = await m.evaluate(() => { const t = document.querySelector('#toasts .toast').getBoundingClientRect(), bar = document.getElementById('bulkbar').getBoundingClientRect(); return [Math.round(t.bottom), Math.round(bar.top), Math.round(bar.height)]; });
