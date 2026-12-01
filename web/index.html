@@ -1650,7 +1650,7 @@ async function readingsOf(ids) {
     await Promise.all(ids.slice(k, k + 6).map(async id => { const d = await api.detail(id); out.set(id, {status: d.status, readings: d.readings || []}); }));
   return out;
 }
-const pday = (d, p) => d ? fmtDate(d, p) : "";
+const pday = partial;                   // the API takes yyyy[-mm[-dd]], not the shown form
 async function readingsBack(was, now) {
   const r = {done: 0, errors: []};
   for (const [id, b] of was) {
