@@ -434,6 +434,7 @@ table.tv td.num, table.tv th.num { text-align: right; font-variant-numeric: tabu
   #dbhead .chips { order: -5; } #dbhead .toolbar h2 { order: -4; }
   #dbhead #sel-all, #dbhead #sel-none { display: none; }
   #dbhead #filter-q { width: 120px; }
+  .bulkbar > b { order: -3; } #bulk-all { order: -2; } .bulkbar [data-bulk=clear] { order: -1; }   /* count, All N and ✕ on the first row */
   #dbhead .toolbar::after, .vhead .toolbar::after { content: ""; flex: 0 0 14px; order: 99; }   /* the fade never lies on the last control */
 }
 #bulk-all { display: none; } @media (max-width: 760px) { #bulk-all { display: inline-block; } }
