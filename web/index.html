@@ -755,6 +755,8 @@ function save(key, v) { try { localStorage.setItem("ml-" + key, JSON.stringify(v
 const langName = c => c ? (LIB.languages[c] || c) : "";
 // Messages stack at the bottom (three at most, above the selection bar): each can be dismissed, stays while pointed
 // at, and can carry an action (Undo). Errors stay longer. Screen readers get them through the live regions.
+// A later message pushes out the oldest plain one, never one with an action (G-64: an Undo stays its 8 s; with more
+// than three of those the oldest goes), and a message that states a consequence ("…: …") stays as long as one with an action.
 function toast(msg, bad, action) {
   const live = $(bad ? "alertlive" : "live"), said = action ? `${msg}. ${action.label}: in the message at the bottom.` : msg;
   live.textContent = ""; setTimeout(() => { live.textContent = said; }, 30);
@@ -762,8 +764,11 @@ function toast(msg, bad, action) {
   el.className = "toast" + (bad ? " bad" : "");
   el.innerHTML = `<span class="tmsg" aria-hidden="true"></span>${action ? `<button class="tact">${esc(action.label)}</button>` : ""}<button class="tx" aria-label="Dismiss" title="Dismiss">✕</button>`;
   el.firstChild.textContent = msg;
-  box.append(el); while (box.children.length > 3) box.firstElementChild.remove();
-  let left = bad ? 10000 : action ? 8000 : 2600, t0 = 0, timer = 0;
+  box.append(el);
+  const plain = [...box.children].filter(x => x !== el && !x.querySelector(".tact")), acts = [...box.children].filter(x => x.querySelector(".tact"));
+  while (box.children.length > 3 && plain.length) plain.shift().remove();
+  while (acts.length > 3) acts.shift().remove();
+  let left = bad ? 10000 : action || /: |\. ./.test(msg) ? 8000 : 2600, t0 = 0, timer = 0;
   const run = () => { t0 = Date.now(); timer = setTimeout(() => el.remove(), left); };
   const pause = () => { clearTimeout(timer); left = Math.max(1500, left - (Date.now() - t0)); };
   const resume = () => { if (!el.matches(":hover") && !el.contains(document.activeElement)) run(); };
