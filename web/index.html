@@ -319,6 +319,7 @@ textarea { min-height: 110px; resize: vertical; }
 .rform label { font-size: 11.5px; color: var(--muted); display: flex; flex-direction: column; gap: 2px; }
 .rform input, .rform select { padding: 4px 7px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); font-size: 13px; width: 100%; }
 .rform .full { grid-column: 1 / -1; }
+.rform input[aria-invalid="true"] { border-color: var(--bad); }   /* G-17: a date after today */
 .tags { display: flex; flex-wrap: wrap; gap: 4px; }
 .tag { font-size: 12px; border: 1px solid var(--line); border-radius: 999px; padding: 0 8px; }
 .tag.genre { background: var(--accent-soft); border-color: transparent; }
@@ -1773,9 +1774,10 @@ function rowChanges(i, tr) {
     if (v("format") !== lastWhere(i)) platform = v("format");
   }
   for (const [k, o] of [["item", item], ["edition", edition], ["entry", entry]]) if (Object.keys(o).length) body[k] = o;
-  const ended = v("ended").trim();
-  return {body: Object.keys(body).length ? body : null, status: v("status") !== i.status ? v("status") : null,
-    ended: ended && ended !== lastRead(i) ? ended : null, platform};
+  const ended = v("ended").trim(), dated = ended && ended !== lastRead(i);
+  // a new date goes with Read (G-47): the status is sent with it, so the row is saved as it shows
+  const status = dated && v("status") !== "dropped" ? "completed" : v("status") !== i.status ? v("status") : null;
+  return {body: Object.keys(body).length ? body : null, status, ended: dated ? ended : null, platform};
 }
 // the read/watched date moves the last finished reading / watch (and its start, when that was later); with none, adds one
 async function saveEnded(i, ended) {
@@ -1784,6 +1786,11 @@ async function saveEnded(i, ended) {
 }
 async function saveTable() {
   toggleCatPop(false);
+  // a date that can't be saved (after today, G-17) stops the save before anything is sent: no row half saved
+  const late = grows().map(tr => [tr, gel(tr, "ended")?.value.trim()]).filter(([tr, t]) => t && t !== lastRead(gitem(tr)))
+    .map(([tr, t]) => [tr, gparse(tr, "ended", t).err]).filter(([, err]) => err);
+  if (late.length) { for (const [tr, err] of late) { const td = gel(tr, "ended").closest("td"); td.classList.add("bad"); td.title = err; }
+    toast(`Not saved: ${late[0][1]}` + (late.length > 1 ? ` (${late.length} rows, in red)` : " (in red)"), true); return; }
   const work = [...document.querySelectorAll("table.list tr.editing")].map(tr => [LIB.items.find(x => x.id === tr.dataset.id), tr])
     .filter(([i]) => i).map(([i, tr]) => [i, rowChanges(i, tr)]).filter(([, c]) => c.body || c.status || c.ended || c.platform !== undefined);
   if (!work.length) { if (Object.keys(st.drafts || {}).length) { toast("The changed rows are hidden by the filter: clear it to save them", true); return; }
@@ -1837,7 +1844,7 @@ function gparse(tr, c, text) {
     case "authors": return {v: splitList(t, /[;,]/).join(", ")};
     case "status": { const v = pick(STATUS_ORDER.map(x => [x, L[x]])); return v ? {v} : {err: `"${t}" is not a status.`}; }
     case "rating": { if (none) return {v: ""}; const n = Number(t.replace(",", ".")); return Number.isFinite(n) && n >= 0 && n <= 10 ? {v: String(Math.round(n))} : {err: "Rating: a number from 0 to 10."}; }
-    case "ended": return t === "" || /^\d{4}(-\d{2}(-\d{2})?)?$/.test(t) ? {v: t} : {err: "Date: yyyy, yyyy-mm or yyyy-mm-dd."};
+    case "ended": return t === "" || /^\d{4}(-\d{2}(-\d{2})?)?$/.test(t) ? (futureDate(t) ? {err: "Date: not in the future."} : {v: t}) : {err: "Date: yyyy, yyyy-mm or yyyy-mm-dd."};
     case "pages": if (i.kind === "movie") return t === "" || (/^\d{1,4}$/.test(t) && +t >= 1 && +t <= 1999) ? {v: t} : {err: "Runtime: minutes, from 1 to 1999."};
       return t === "" || (/^\d{1,5}$/.test(t) && +t >= 1 && +t <= 20000) ? {v: t} : {err: "Pages: a whole number from 1 to 20000."};
     case "lang": { if (none) return {v: ""}; const v = pick(Object.entries(LIB.languages)); return v ? {v} : {err: `Unknown language "${t}".`}; }
@@ -1858,6 +1865,16 @@ function gmark(tr, c) {
   const el = gel(tr, c), i = tr && gitem(tr); if (!el || !i) return;
   const now = c === "title" ? el.value.trim() : c === "authors" ? splitList(el.value, /[;,]/).join(", ") : graw(tr, c);
   el.closest("td").classList.toggle("dirty", c === "cats" ? gnorm(st.rowCats[i.id] || []) !== gnorm(i.genres) : now !== gorig(i, c));
+}
+// a new read/watched date wins over the status (G-47): the row turns Read (Watched) before Save, tinted like any
+// change, and is saved so; "to read again" is set in the panel. Cleared again, the row's own status comes back.
+function gDateWins(tr) {
+  const i = tr && gitem(tr), s = gel(tr, "status"), t = gel(tr, "ended")?.value.trim(); if (!i || !s || t == null) return;
+  const dated = t !== "" && t !== lastRead(i) && !gparse(tr, "ended", t).err;
+  if (dated && !["completed", "dropped"].includes(s.value)) { tr.dataset.was ??= s.value; s.value = "completed"; }
+  else if (!dated && tr.dataset.was != null) { s.value = tr.dataset.was; delete tr.dataset.was; }
+  else return;
+  gmark(tr, "status");
 }
 function gridRefresh() { G.a = G.f = null; G.byId = new Map(LIB.items.map(i => [i.id, i])); for (const tr of grows()) for (const c of GCOLS) gmark(tr, c); }
 // what was typed in the Edit rows outlives a redraw (unlocking, a sort, a save that failed for some rows)
@@ -1916,6 +1933,7 @@ function gapply(list, what) {
     td.classList.remove("bad"); td.removeAttribute("title");
     const old = graw(tr, c); gput(tr, c, p.v); gmark(tr, c); batch.push([tr.dataset.id, c, old]);
   }
+  for (const id of new Set(batch.map(x => x[0]))) gDateWins(document.getElementById("r-" + id));
   if (batch.length) { G.undo.push(batch); if (G.undo.length > 40) G.undo.shift(); G.lastGrid = true; }
   toast((batch.length ? `${what} ${batch.length} ${batch.length === 1 ? "cell" : "cells"}` : "Nothing changed") + (bad ? `; ${bad} not valid (red, hover for why)` : "")
     + (outside ? `; ${outside} past the end of the table left out` : ""), bad > 0 && !batch.length);
@@ -1948,6 +1966,7 @@ function gundo() {
     const tr = document.getElementById("r-" + id); if (!tr?.classList.contains("editing") || !gel(tr, c)) continue;
     gput(tr, c, old); gmark(tr, c); gel(tr, c).closest("td").classList.remove("bad");
   }
+  for (const id of new Set(batch.map(x => x[0]))) gDateWins(document.getElementById("r-" + id));
   G.lastGrid = G.undo.length > 0; toast("Undone");
 }
 document.addEventListener("mousedown", e => {
@@ -2000,6 +2019,10 @@ document.addEventListener("keydown", e => {
 document.addEventListener("input", e => {
   const el = e.target; if (!st.tableEdit || !el.dataset?.f) return;
   G.lastGrid = false; const td = el.closest("td"); td.classList.remove("bad"); td.removeAttribute("title"); gmark(el.closest("tr"), el.dataset.f);
+  const f = el.dataset.f, t = el.value.trim();
+  if (f === "ended" && /^\d{4}(-\d{2}(-\d{2})?)?$/.test(t) && futureDate(t)) { td.classList.add("bad"); td.title = "Date: not in the future."; }
+  if (f === "status") delete el.closest("tr").dataset.was;          // picked by hand: the date rule starts again from it
+  if (f === "ended" || f === "status") gDateWins(el.closest("tr"));
 });
 document.addEventListener("change", e => {
   const el = e.target; if (!st.tableEdit) return;
@@ -2928,6 +2951,7 @@ document.addEventListener("submit", async e => {
     await act(async () => { const r = await api.newSection(name); LIB = await api.library(); st.section = r.id; st.shelf = allShelf(st.kind)?.id; st.view = "shelf"; st.selected = null; render(); }, "Section created", "new-section"); return; }
   if (f.id === "sectionform") { await act(async () => { await api.editSection(st.section, {name: $("sc-name").value}); LIB = await api.library(); st.selected = null; render(); }, "Renamed"); return; }
   if (f.id === "editall-form") { const fields = editAllFields(); if (!Object.keys(fields).length) { toast("Nothing filled in: nothing to change", true); return; }
+    if (futureDate(fields.ended)) { toast((SCREEN(st.kind) ? "Watched" : "Read") + " on: not in the future.", true); $("ea-ended").focus(); return; }   // G-17
     $("editall")?.remove(); return bulkRun({action: "edit", fields}, "Updated", true); }
   if (f.id === "gc-form") return groupCreate($("gc-name").value.trim());
   if (f.id === "sc-form") return sugCreate($("sc-name").value.trim(), [...f.querySelectorAll("[data-scbook]")].filter(c => c.checked).map(c => c.dataset.scbook), f.dataset.sskey);
@@ -2938,6 +2962,9 @@ document.addEventListener("submit", async e => {
     await act(async () => { const r = await api.newShelf(name, st.kind); LIB = await api.library(); st.shelf = r.id; render(); }, "Collection created", "new-shelf"); return; }
   if (f.id === "rform") {
     const body = {state: $("rf-state").value, started: $("rf-started").value.trim(), ended: $("rf-ended").value.trim(), note: $("rf-note").value.trim()};
+    const late = [["started", "rf-started", "Started"], ["ended", "rf-ended", "Finished"]].find(([k]) => futureDate(body[k]));   // G-17
+    for (const x of ["rf-started", "rf-ended"]) $(x).removeAttribute("aria-invalid");
+    if (late) { $(late[1]).setAttribute("aria-invalid", "true"); $(late[1]).focus(); toast(late[2] + ": not in the future.", true); return; }
     if ($("rf-lang")) Object.assign(body, {lang: $("rf-lang").value, medium: $("rf-medium").value});
     if ($("rf-platform")) body.platform = $("rf-platform").value;
     if (body.platform === "__new") {           // a place of your own: added to the list for good, then used
