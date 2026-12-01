@@ -36,7 +36,14 @@ SMOKE = ["shelf", "keyboard", "panel-bottom", "full-page", "series", "panel-nav"
          "spreadsheet"]
 
 
+def external_db():
+    """A database server named in the environment (CI: a service container) instead of the dev cluster."""
+    return bool(os.environ.get("MEDIALIB_DB_HOST"))
+
+
 def dev_env():
+    if external_db():                                   # the environment's own settings, as tests/conftest.py takes them
+        return {k: os.environ[k] for k in ("MEDIALIB_DB_HOST", "MEDIALIB_DB_PORT", "MEDIALIB_SECRETS_DIR") if k in os.environ}
     out = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "devdb.py"), "env"], check=True,
                          capture_output=True, text=True).stdout
     env = {}
@@ -47,10 +54,17 @@ def dev_env():
     return env
 
 
+def superuser(env):
+    import psycopg
+    e = dict(os.environ, **env)
+    secret = open(os.path.join(e["MEDIALIB_SECRETS_DIR"], "postgres.pw")).read().strip()
+    return psycopg.connect(host=e["MEDIALIB_DB_HOST"], port=e.get("MEDIALIB_DB_PORT", "5432"), user="postgres", password=secret,
+                           dbname="postgres", autocommit=True, connect_timeout=10)
+
+
 def psql(env, sql):
-    secret = open(os.path.join(env["MEDIALIB_SECRETS_DIR"], "postgres.pw")).read().strip()
-    subprocess.run([os.path.join(env["MEDIALIB_PG_BIN"], "psql"), "-h", env["MEDIALIB_DB_HOST"], "-p", env["MEDIALIB_DB_PORT"],
-                    "-U", "postgres", "-d", "postgres", "-qc", sql], check=True, env=dict(os.environ, **env, PGPASSWORD=secret))
+    with superuser(env) as conn:
+        conn.execute(sql)
 
 
 def free_port():
@@ -61,11 +75,8 @@ def free_port():
 
 def busy_template(env, template):
     """Sessions on the template database (a copy needs it alone): a console or psql left on it."""
-    secret = open(os.path.join(env["MEDIALIB_SECRETS_DIR"], "postgres.pw")).read().strip()
-    r = subprocess.run([os.path.join(env["MEDIALIB_PG_BIN"], "psql"), "-h", env["MEDIALIB_DB_HOST"], "-p", env["MEDIALIB_DB_PORT"],
-                        "-U", "postgres", "-d", "postgres", "-qAtc", "SELECT count(*) FROM pg_stat_activity WHERE datname = '{}'".format(template)],
-                       env=dict(os.environ, **env, PGPASSWORD=secret), capture_output=True, text=True)
-    return int(r.stdout.strip() or 0)
+    with superuser(env) as conn:
+        return conn.execute("SELECT count(*) FROM pg_stat_activity WHERE datname = %s", (template,)).fetchone()[0]
 
 
 def run_one(name, args, base_env, template, media):
@@ -133,7 +144,8 @@ def main():
     a = ap.parse_args()
     made_up = a.made_up or a.smoke
     env = dev_env()
-    subprocess.run([sys.executable, os.path.join(ROOT, "tools", "devdb.py"), "start"], check=False, capture_output=True)
+    if not external_db():
+        subprocess.run([sys.executable, os.path.join(ROOT, "tools", "devdb.py"), "start"], check=False, capture_output=True)
     template, media, scratch = a.template, a.media or os.path.join(ROOT, "media"), None
     if made_up:
         sys.path.insert(0, HERE)

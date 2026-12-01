@@ -84,6 +84,13 @@ series-suggest, joplin-lists and topbar-collection answer from recorded or
 mocked data that a CI run adds little to, and perf measures speed (below). All
 of them pass on `--made-up` as well.
 
+In CI there is no dev cluster: when `MEDIALIB_DB_HOST` is set (with
+`MEDIALIB_DB_PORT` and `MEDIALIB_SECRETS_DIR`, as the test job sets them for a
+Postgres service), `run.py` uses that server as it is and does not start
+`tools/devdb.py`; only `--made-up` / `--smoke` make sense there. The job also
+needs Node, `npm ci` in `tools/uicheck` and `npx playwright install --with-deps
+chromium`, then `python tools/uicheck/run.py --smoke`.
+
 ## Writing a check that runs on any library
 
 The dev library, the owner's and the made-up one differ in size, sort order,

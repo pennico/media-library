@@ -164,7 +164,9 @@ def cover(title, n, width=500, height=750):
 
 
 def dev_env():
-    """The dev cluster's settings (tools/devdb.py env) in os.environ."""
+    """The dev cluster's settings (tools/devdb.py env) in os.environ, unless a server is named there (CI)."""
+    if os.environ.get("MEDIALIB_DB_HOST"):
+        return
     out = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "devdb.py"), "env"], check=True,
                          capture_output=True, text=True).stdout
     for line in out.splitlines():
