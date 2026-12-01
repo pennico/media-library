@@ -1160,7 +1160,9 @@ function shelfItems() {
     : list.filter(i => !hiddenItem(i));                                          // a collection: all but Archive / Test
 }
 const visibleItems = () => shelfItems().filter(i => fMatch(i));
-const statusQ = i => (st.filter === "all" || i.status === st.filter) && (!st.q.trim() || fold(allTitles(i) + " " + i.authors + " " + i.genres.join(" ") + " " + (i.coll?.name || "")).includes(fold(st.q.trim())));
+// series with a season not watched yet (G-15): more seasons than watched or abandoned ones
+const seasonsLeft = i => !!i.seasonWatches && i.seasons > i.seasonWatches.done + (i.seasonWatches.dropped || 0);
+const statusQ = i => (st.filter === "all" || (st.filter === "seasonsleft" ? seasonsLeft(i) : i.status === st.filter)) && (!st.q.trim() || fold(allTitles(i) + " " + i.authors + " " + i.genres.join(" ") + " " + (i.coll?.name || "")).includes(fold(st.q.trim())));
 const filtered = list => list.filter(statusQ);
 function sorted(list, prefs) {
   const sortKey = st.listSort?.key || prefs.sort, desc = st.listSort ? st.listSort.desc : prefs.desc;
@@ -1189,6 +1191,7 @@ function renderDatabase() {
   const kind = st.kind, labels = LABEL[kind], active = activeFilters();
   const present = STATUS_ORDER.filter(s => ["planned", "in_progress", "completed"].includes(s) || base.some(i => i.status === s));
   const chips = [["all", "All", base.length], ...present.map(s => [s, labels[s], base.filter(i => i.status === s).length])];
+  if (kind === "series") chips.push(["seasonsleft", "Seasons left", base.filter(seasonsLeft).length]);
   const manual = (st.listSort?.key || prefs.sort) === "manual";
   const canDrag = manual && prefs.layout === "grid" && st.filter === "all" && !st.q && !active.length && canEdit() && !st.sel.size && !st.section;
   const sec = st.section && sectionOf(st.section);
