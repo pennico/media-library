@@ -4,6 +4,73 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+- **The server's health in the console**: a small dot beside the key bar when
+  every check of `/api/health` passes, a red "2 checks failing" when some
+  fail; click it for the list (failing checks first, with what they found,
+  and the revision the server runs). It is read on load, on focus and every
+  10 minutes, locked or not; on a phone it shows only when something fails.
+  The Sync page's Joplin pills say "late" when the last good run is more
+  than 3 hours old, as the health check does.
+- **Follows other devices**: a console on screen asks for changes when its
+  window gets focus, when it comes back into view and every three minutes,
+  so an edit made on the phone shows on the Mac without a reload (an
+  unchanged library costs a few hundred bytes). Nothing is redrawn while you
+  type or edit, and opening an item's panel also updates its card. The
+  library is asked for as the page starts loading.
+- **The kept library copy** carries a version and its time: a copy from an
+  older console is not drawn (it could show an empty list offline), rows
+  you save are written into it, and offline the line says how old it is.
+- **Typed work is not lost**: reloading or closing the tab asks first while
+  Edit-mode rows or a changed panel form hold unsaved text, and typed Edit
+  rows come back after a reload in the same tab.
+- **Undo everywhere on the bar**: Mark as read / watched, Edit all…, Add to
+  collection… and the panel's status now have Undo (the readings they made
+  go again, the status and fields come back); **Delete section** has Undo
+  (the section comes back in its place with its items); Move to trash in
+  the panel and on a spreadsheet row acts at once, with Undo, instead of
+  asking. A message with Undo is no longer pushed out by later messages,
+  messages that state a consequence stay longer, counts read "2 moved to
+  the trash" and every Undo says "Undone".
+- **Dialogs**: every two-button choice puts Cancel on the left and the
+  action on the right, delete buttons sit on a row of their own, the
+  toolbar says "Edit section", and the Trash says "Deleted items".
+- **New section… and New collection…** at the end of the selection bar's
+  Move to and Add to collection, so both can be made on a phone too; Add to
+  film collection… / Add to series… has a filter box over its list.
+- **Phone**: the page bar starts with Filter, the filter box and sort, then
+  the status chips; in Edit mode Save and Cancel come first, with one short
+  hint. All (with the number shown) is in the selection bar. On touch
+  screens buttons, chips, toasts, list checks, summaries and the row
+  toggles take a 44 px tap; with a mouse nothing changes. The page bar
+  stays put when a filter matches nothing, the page view shows the cover
+  beside the title, and the watch form's hints are no longer cut.
+- **Fix: the cover grid made the page 6 px wider than the window**, and
+  the selection bar covered the shelf's last row.
+- **Date read** sorts by the full date, not only the year. In Edit mode a
+  new Date read turns the row to Read (Watched) before Save, tinted as a
+  change, and the row is saved the way it shows; a date after today is
+  refused there, in the reading/watch form and in Edit all.
+- **Dates read the same everywhere** ("5 Mar 2015", short "5 Mar" with the
+  year when it is not this year); an item's History shows times in your
+  own time zone and statuses and formats by their names.
+- **Series: a "Seasons left" chip** lists the series with seasons not
+  watched yet.
+- **Movies say "film collection" and "movies"** throughout a film
+  collection's panel and a movie's details; a watch no longer shows its
+  import source twice ("on Netflix Netflix").
+- **Keyboard**: the filter pane takes the focus when it opens and keeps Tab
+  inside it; closing a bar popup or Edit all gives the focus back to the
+  button that opened it.
+- **Contrast**: darker green, amber and red text on their tints in the
+  light theme, and field borders at about 3:1.
+- **Fix: Sync › Readest › Synced books** was wider than the screen when a
+  document was not matched yet (the book picker set the table's width).
+- **Fix: the reader's icons** were blocked by its own content policy; they
+  are in the page now.
+- **Browser checks** no longer assume the dev library's shape, can run on a
+  made-up library (`tools/uicheck/run.py --made-up`, `--smoke` for a CI
+  subset; `madeup.py --create` keeps one), and `--perf` fails when a click
+  misses its time budget.
 - **Pillow 13.0.0** (was 12.3.0): fixes five critical image-decoding
   vulnerabilities (CVE-2026-96639, CVE-2026-112393, CVE-2026-112398,
   CVE-2026-112403, CVE-2026-112900). Resizing uses `Image.Resampling.LANCZOS`.
