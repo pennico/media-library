@@ -18,20 +18,23 @@ import json
 import os
 import re
 import secrets
+import tempfile
 import threading
 import time
 import urllib.error
-import urllib.request
+import urllib.parse
 
 from psycopg.types.json import Jsonb
 
-from .. import categories, db, text
+from .. import categories, db, lease, outbound, text
 from ..covers import CoverError
 from . import providers as P
 
 USER_AGENT = "media-library/0.1 (personal library; contact: owner)"
 CACHE_DAYS = 30
 MIN_SCORE = 0.82
+NAMES = {"apple": "Apple Books", "openlibrary": "Open Library", "google": "Google Books"}
+FETCH_DEADLINE = 15         # seconds for one provider request, from asking to the last byte
 
 
 def completeness(c):
@@ -55,9 +58,10 @@ class FillError(ValueError):
     pass
 
 
-def http_fetcher(cache_dir, pause=0.4, timeout=20):
-    """fetch(url) -> parsed JSON or None; answers cached on disk."""
-    lock = threading.Lock()
+def http_fetcher(cache_dir, pause=0.4, timeout=10):
+    """fetch(url) -> parsed JSON or None; answers cached on disk. https only, FETCH_DEADLINE seconds for the
+    whole request (outbound.py); requests to one host are spaced by `pause`, other hosts don't wait for it."""
+    locks, guard = {}, threading.Lock()
 
     def fetch(url):
         key = hashlib.sha256(url.encode()).hexdigest()
@@ -68,21 +72,30 @@ def http_fetcher(cache_dir, pause=0.4, timeout=20):
                     return json.load(fh)["body"]
         except (OSError, ValueError, KeyError):
             pass
-        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
-        with lock:
+        host = urllib.parse.urlsplit(url).netloc.lower()
+        with guard:
+            lock = locks.setdefault(host, threading.Lock())
+        end = time.monotonic() + FETCH_DEADLINE
+        if not lock.acquire(timeout=FETCH_DEADLINE):
+            raise FillError("lookup failed ({}): too many lookups at once".format(host))
+        try:
             try:
-                with urllib.request.urlopen(req, timeout=timeout) as r:
-                    body = json.loads(r.read(5_000_000) or b"null")
+                data = outbound.get(url, {"User-Agent": USER_AGENT, "Accept": "application/json"},
+                                    end - time.monotonic(), timeout=timeout)
+                body = json.loads(data or b"null")
             except urllib.error.HTTPError as e:
                 body = None if e.code == 404 else _raise(e)
-            except (urllib.error.URLError, OSError, ValueError) as e:
-                raise FillError("lookup failed ({}): {}".format(url.split("/")[2], e)) from e
+            except (*outbound.ERRORS, ValueError) as e:
+                raise FillError("lookup failed ({}): {}".format(host, e)) from e
             finally:
                 time.sleep(pause)
+        finally:
+            lock.release()
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path + ".tmp", "w", encoding="utf-8") as fh:      # never an API key on disk
+        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), suffix=".tmp")     # the same URL may be asked twice at once
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:      # never an API key on disk
             json.dump({"url": re.sub(r"([?&](?:api_)?key=)[^&]+", r"\1…", url), "at": time.time(), "body": body}, fh)
-        os.replace(path + ".tmp", path)
+        os.replace(tmp, path)
         return body
     return fetch
 
@@ -147,13 +160,13 @@ class Fill:
     def lookup(self, title=None, author=None, isbn=None):
         title = (title or "").strip()
         author = (author or "").strip() or None
-        cands = []
+        cands, failed = [], []
         if isbn:
             isbn13 = text.normalize_isbn(isbn)
             if not isbn13:
                 raise FillError("that is not a valid ISBN")
             for p in self.providers(self.ol, self.apple, self.google):
-                c = self.safe(p.by_isbn, isbn13)
+                c = self.safe(p.by_isbn, isbn13, failed=failed)
                 if c:
                     c.score = 1.0
                     cands.append(c)
@@ -162,7 +175,7 @@ class Fill:
                 raise FillError("give a title (and an author if you know it) or an ISBN")
             wanted = [author] if author else []
             for p in self.providers(self.apple, self.ol, self.google):
-                for c in self.safe(p.search, title, author, limit=6) or []:
+                for c in self.safe(p.search, title, author, limit=6, failed=failed) or []:
                     c.score = P.score(title, wanted, c)
                     if c.score >= MIN_SCORE:
                         cands.append(c)
@@ -174,14 +187,18 @@ class Fill:
             for c in cands:
                 pop[work_key(c)] += popularity(c)
             cands.sort(key=lambda c: (-c.score, -pop[work_key(c)], c.provider != "apple", -completeness(c)))
-        return self._remember(cands)
+        # failed: the providers that did not answer, so the page can say so instead of "no match"
+        return dict(self._remember(cands), failed=failed)
 
     @staticmethod
-    def safe(fn, *args, **kw):
-        """One provider failing (quota, outage) leaves the others' answers."""
+    def safe(fn, *args, failed=None, **kw):
+        """One provider failing (quota, outage) leaves the others' answers; its name goes into `failed`."""
         try:
             return fn(*args, **kw)
         except FillError:
+            name = getattr(getattr(fn, "__self__", None), "name", None)
+            if failed is not None and name and name not in failed:
+                failed.append(name)
             return None
 
     @staticmethod
@@ -304,6 +321,7 @@ class Fill:
             if row:
                 return {"id": row["id"], "existing": True}
         cover = None
+        lease.release(conn)                    # no pooled connection held while downloading
         for url, src in m["covers"]:           # network before the transaction
             try:
                 cover = dict(self.store.fetch(url), url=url, source=src)
@@ -413,9 +431,11 @@ class Fill:
         authors = [r["name"] for r in conn.execute(
             "SELECT p.name FROM catalog.contribution ct JOIN catalog.person p ON p.id = ct.person_id"
             " WHERE ct.item_id = %s AND ct.role = 'author' ORDER BY ct.position", (it["id"],))]
-        cands = []
+        cands, failed = [], []
+        lease.release(conn)                    # the providers answer without a pooled connection held
         if ids.get("isbn13"):
-            cands += [c for c in (self.safe(p.by_isbn, ids["isbn13"]) for p in self.providers(self.ol, self.apple, self.google)) if c]
+            cands += [c for c in (self.safe(p.by_isbn, ids["isbn13"], failed=failed)
+                                  for p in self.providers(self.ol, self.apple, self.google)) if c]
         elif ids.get("openlibrary_edition"):
             c = self.ol.by_edition(ids["openlibrary_edition"])
             if c:
@@ -424,19 +444,22 @@ class Fill:
             c.score = 1.0
         if not cands:
             for p in self.providers(self.apple, self.ol, self.google):
-                for c in self.safe(p.search, it["title"], authors[0] if authors else None, limit=5) or []:
+                for c in self.safe(p.search, it["title"], authors[0] if authors else None, limit=5, failed=failed) or []:
                     c.score = P.score(it["title"], authors, c)
                     if c.score >= 0.9 and (authors or c.provider == "openlibrary"):
                         cands.append(c)
         if not cands:
-            return self._series(conn, login, pid, [], {"changes": [], "note": "no confident match at Apple Books,"
-                                                       " Open Library or Google Books"})
+            note = "no confident match at Apple Books, Open Library or Google Books"
+            if failed:
+                note += " ({} didn't answer: try again later)".format(" and ".join(NAMES.get(f, f) for f in failed))
+            return self._series(conn, login, pid, [], {"changes": [], "note": note, "failed": failed})
         cands.sort(key=lambda c: (-c.score, c.provider != "openlibrary"))
         m = self._merge(cands[0], cands)
         has_cover = conn.execute("SELECT 1 AS x FROM catalog.cover WHERE edition_id = %s AND is_chosen AND deleted_at IS NULL",
                                  (it["edition_id"],)).fetchone()
         cover = None
         if not has_cover:
+            lease.release(conn)
             for url, src in m["covers"]:
                 try:
                     cover = dict(self.store.fetch(url), url=url, source=src)

@@ -914,13 +914,17 @@ addEventListener("online", () => { if (BADCOV.size) { BADCOV.clear(); CARDS.clea
 // ------------------------------------------------------------------- api
 // the server out of reach (Tailscale off, the phone offline) is the usual failure on this tailnet-only console
 async function reach(path, opts, early) {
-  try { return await (early || fetch(path, opts)); } catch (e) { throw new Error("Can't reach the library server. Is Tailscale on?"); }
+  try { return await (early || fetch(path, opts)); }
+  catch (e) { throw new Error(e.name === "AbortError" ? "No answer in time: the sources may be slow. Try again in a minute." : "Can't reach the library server. Is Tailscale on?"); }
 }
 const JSON_POST = (method, body) => ({method, headers: {"Content-Type": "application/json", "X-Console-Action": "1"}, body: JSON.stringify(body || {})});
 const serverApi = {
   async get(path) { const r = await reach(path, {credentials: "same-origin"}); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || "HTTP " + r.status); return j; },
-  async send(method, path, body) {
-    const r = await reach(path, JSON_POST(method, body)); const j = await r.json().catch(() => ({}));
+  // wait: ms before giving up (lookups at the sources); the server stops its own requests on a deadline too
+  async send(method, path, body, wait) {
+    const ac = wait ? new AbortController() : null, t = ac && setTimeout(() => ac.abort(), wait);
+    const r = await reach(path, Object.assign(JSON_POST(method, body), ac ? {signal: ac.signal} : {})).finally(() => clearTimeout(t));
+    const j = await r.json().catch(() => ({}));
     if (r.status === 401 && !path.startsWith("api/unlock") && !path.startsWith("api/passkey")) { SESSION.unlockedUntil = null; renderKeybar(); }
     if (!r.ok) throw new Error(j.error || "HTTP " + r.status); return j;
   },
@@ -965,7 +969,7 @@ const serverApi = {
   suggestSeries(items) { return this.send("POST", "api/series/suggest", {items}); },
   seriesSuggestions() { return this.get("api/series/suggestions"); },
   dismissSeries(items, key, back) { return this.send("POST", "api/series/dismiss", {items, key, back: !!back}); },
-  lookup(body) { return this.send("POST", "api/lookup", body); },
+  lookup(body) { return this.send("POST", "api/lookup", body, 90e3); },
   add(token, index, status, format) { return this.send("POST", "api/add", {token, index, status, format}); },
   fill(id) { return this.send("POST", "api/items/" + id + "/fill", {}); },
   bulk(body) { return this.send("POST", "api/bulk", body); },
@@ -975,7 +979,7 @@ const serverApi = {
   newPlatform(label) { return this.send("POST", "api/platforms", {label}); },
   editSection(sid, body) { return this.send("PATCH", "api/sections/" + sid, body); },
   deleteSection(sid) { return this.send("DELETE", "api/sections/" + sid, {}); },
-  tmdbSearch(kind, query, year) { return this.send("POST", "api/tmdb/search", {kind, query, year}); },
+  tmdbSearch(kind, query, year) { return this.send("POST", "api/tmdb/search", {kind, query, year}, 60e3); },
   tmdbAdd(kind, tmdb, status) { return this.send("POST", "api/tmdb/add", {kind, tmdb, status}); },
   addManual(body) { return this.send("POST", "api/add-manual", body); },
   async uploadCover(id, file) {
@@ -3214,17 +3218,20 @@ document.addEventListener("submit", async e => {
   const f = e.target, id = st.selected;
   if (f.id === "addform") {
     const body = {title: $("ad-title").value.trim(), author: $("ad-author").value.trim(), isbn: $("ad-isbn").value.trim()};
-    const box = $("ad-results"); box.innerHTML = `<p class="muted">Looking up Apple Books and Open Library…</p>`;
-    try { const r = await api.lookup(body); addState.token = r.token; box.innerHTML = candidatesHtml(r.candidates); }
+    const box = $("ad-results"), go = f.querySelector("[type=submit]"); if (go.disabled) return;
+    box.innerHTML = `<p class="muted">Looking up Apple Books and Open Library…</p>`; go.disabled = true;
+    try { const r = await api.lookup(body); addState.token = r.token; box.innerHTML = candidatesHtml(r.candidates, r.failed); }
     catch (er) { box.innerHTML = `<p class="err">${esc(er.message)}</p>`; }
+    finally { go.disabled = false; }
     return;
   }
   if (f.id === "tmform") {
     const box = $("tm-results"), q = $("tm-title").value.trim(), year = $("tm-year").value.trim();
-    if (!q) return;
-    box.innerHTML = `<p class="muted">Looking it up at TMDB…</p>`;
+    const go = f.querySelector("[type=submit]"); if (!q || go.disabled) return;
+    box.innerHTML = `<p class="muted">Looking it up at TMDB…</p>`; go.disabled = true;
     try { const r = await api.tmdbSearch(st.kind, q, year || null); box.innerHTML = tmdbCandidates(r.candidates); }
     catch (er) { box.innerHTML = `<p class="err">${esc(er.message)}</p>`; }
+    finally { go.disabled = false; }
     return;
   }
   if (f.id === "handform") {
@@ -3782,7 +3789,10 @@ function candidateRow(c, attr) {
     <span class="sub" style="grid-column:2">${[[c.provider, ...(c.also || [])].map(p => SRC[p] || p).join(" + "), c.published, c.pages ? c.pages + " p." : null, langName(c.language), c.publisher].filter(Boolean).map(esc).join(" · ")}</span>
   </div>`;
 }
-function candidatesHtml(cands) {
+// failed: the sources that did not answer (the server's list), named so an outage is not read as "no such book"
+function candidatesHtml(cands, failed) {
+  const down = (failed || []).map(p => SRC[p] || {google: "Google Books"}[p] || p);
+  if (!cands.length && down.length) return `<p class="muted">${esc(down.join(" and "))} didn't answer, so nothing was found there. Try again in a minute, or add it by hand.</p><button class="btn small" id="ad-to-hand" data-addtab="hand">Add it by hand</button>`;
   if (!cands.length) return `<p class="muted">No confident match. Try the original title, add the author's last name, or use the ISBN.</p><button class="btn small" id="ad-to-hand" data-addtab="hand">Add it by hand</button>`;
   return `<p class="muted" style="font-size:12.5px;margin:0 0 6px">Not the right one? <button class="btn small" id="ad-to-hand2" data-addtab="hand">Add it by hand</button></p>` + cands.map(c => candidateRow(c, `id="ad-pick-${c.index}" data-addidx="${c.index}"`)).join("");
 }

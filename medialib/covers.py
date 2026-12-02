@@ -6,6 +6,7 @@ bounded size), so placeholders (SVG) and error pages never become covers.
 Downloads are remembered in <media_dir>/cache/fetch-index.json, so a URL is
 fetched once.
 """
+import fcntl
 import hashlib
 import io
 import json
@@ -13,14 +14,16 @@ import os
 import tempfile
 import threading
 import time
-import urllib.error
-import urllib.request
 
 from PIL import Image
+
+from . import outbound
 
 MAX_BYTES = 15 * 1024 * 1024
 MIME = {"JPEG": ("image/jpeg", "jpg"), "PNG": ("image/png", "png"), "WEBP": ("image/webp", "webp")}
 USER_AGENT = "media-library/0.1 (personal library; covers fetched once)"
+COVER_DEADLINE = 60                      # seconds for one whole download (15 MB at most)
+_INDEX_LOCK = threading.RLock()          # the fetch index: every CoverStore of this process
 
 
 class CoverError(Exception):
@@ -86,32 +89,56 @@ class CoverStore:
             return self.put(fh.read())
 
     def fetch(self, url):
-        """Download once; returns the stored image info (+ fetched_at)."""
-        hit = self._index.get(url)
+        """Download once; returns the stored image info (+ fetched_at). Only https from the providers' image
+        hosts (outbound.py), within COVER_DEADLINE seconds."""
+        with _INDEX_LOCK:
+            hit = self._index.get(url)
         if hit and os.path.exists(self.path(hit["local_path"])):
             return hit
         if self.offline:
             raise CoverError("offline and not cached")
-        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
         try:
-            with urllib.request.urlopen(req, timeout=30) as r:
-                data = r.read(MAX_BYTES + 1)
-        except (urllib.error.URLError, OSError) as e:
+            data = outbound.get(url, {"User-Agent": USER_AGENT}, COVER_DEADLINE, timeout=20, max_bytes=MAX_BYTES,
+                                hosts=outbound.COVER_HOSTS, redirect_hosts=outbound.COVER_REDIRECT_HOSTS)
+        except outbound.ERRORS as e:
             raise CoverError("download failed: {}".format(e)) from e
         finally:
             time.sleep(self.pause)
         info = dict(self.put(data), fetched_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
-        self._index[url] = info
+        with _INDEX_LOCK:
+            self._index[url] = info
         self.fetched += 1
-        self._save_index()
+        try:
+            self._save_index()
+        except OSError as e:                    # the index only saves a download next time: the cover is stored
+            self.log("covers: fetch index not saved: {}".format(e))
         return info
 
     def _save_index(self):
-        os.makedirs(os.path.dirname(self._index_path), exist_ok=True)
-        tmp = self._index_path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump(self._index, fh, indent=0, sort_keys=True)
-        os.replace(tmp, self._index_path)
+        """Merge with the file (another process, e.g. the hourly lists run, may have added entries) and write it
+        through a temporary file of its own, so two writers never rename each other's file away. A thread lock
+        and a lock file keep the read-merge-write whole."""
+        folder = os.path.dirname(self._index_path)
+        os.makedirs(folder, exist_ok=True)
+        with _INDEX_LOCK, open(self._index_path + ".lock", "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            try:
+                with open(self._index_path, encoding="utf-8") as fh:
+                    on_disk = json.load(fh)
+            except (OSError, ValueError):
+                on_disk = {}
+            if isinstance(on_disk, dict):
+                on_disk.update(self._index)
+                self._index = on_disk
+            fd, tmp = tempfile.mkstemp(dir=folder, prefix=".fetch-index-", suffix=".tmp")
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    json.dump(self._index, fh, indent=0, sort_keys=True)
+                os.chmod(tmp, 0o644)
+                os.replace(tmp, self._index_path)
+            finally:
+                if os.path.exists(tmp):
+                    os.remove(tmp)
 
 
 def make_thumb(src, dest, width):

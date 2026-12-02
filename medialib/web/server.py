@@ -33,9 +33,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import psycopg
 from psycopg.rows import dict_row
-from psycopg_pool import ConnectionPool
+from psycopg_pool import ConnectionPool, PoolTimeout
 
 from .. import audit_head, db, migrate
+from ..lease import Lease
 from ..covers import CoverStore, make_thumb
 from ..feeds import kosync
 from ..fill import service as fill_service
@@ -50,6 +51,7 @@ MAX_EBOOK = 500 * 1024 * 1024
 SUGGEST_BATCH = 10                     # books per Suggest series request (D84): one or two Open Library requests each
 THUMB_WIDTHS = (160, 320, 480, 640)      # the shelf picks one for the cover's size and the screen (srcset)
 LIB_TTL = 30                              # seconds a built /api/library answer is reused while nothing changed
+HEALTHZ_WAIT = 2                          # seconds /healthz waits for a pooled connection (the image's probe gives 4)
 SHA_RE = re.compile(r"^/thumbs/([0-9a-f]{64})-(\d+)\.jpg$")
 COVER_RE = re.compile(r"^/covers/([0-9a-f]{2})/([0-9a-f]{64})\.(jpg|png|webp)$")
 UUID = r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"
@@ -509,8 +511,14 @@ def make_handler(app):
 
         def healthz(self):
             try:
-                with app.pool.connection() as conn:
+                with app.pool.connection(timeout=HEALTHZ_WAIT) as conn:
                     v = conn.execute("SELECT max(version) AS v FROM meta.schema_migration").fetchone()["v"]
+            except PoolTimeout:
+                st = app.pool.get_stats()
+                if st.get("pool_size", 0) >= app.pool.max_size and not st.get("pool_available"):
+                    # the database may be fine: every connection is in use (slow requests), not "down"
+                    return self.send(503, {"ok": False, "error": "busy", "detail": "every database connection is in use"})
+                return self.send(503, {"ok": False, "error": "PoolTimeout"})
             except (psycopg.Error, psycopg.OperationalError) as e:
                 return self.send(503, {"ok": False, "error": type(e).__name__})
             ok = v == app.expected_version
@@ -866,7 +874,8 @@ def make_handler(app):
             login = self.login()
             if path == "/api/settings/find" and method == "POST":
                 return self.send(200, app.set_find(req, login))
-            with app.pool.connection() as conn:
+            # a connection only while the database is used: lookups, downloads and TMDB give it back first (lease.py)
+            with Lease(app.pool) as conn:
                 m = re.fullmatch(r"/api/items/" + UUID, path)
                 if m and method == "PATCH":
                     writes.edit_item(conn, login, m.group(1), req)

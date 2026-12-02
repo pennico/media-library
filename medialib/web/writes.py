@@ -16,6 +16,7 @@ from .. import db, groups
 from .. import titles as titles_mod
 from . import queries
 from ..covers import CoverError
+from .. import lease
 
 STATUSES = ("planned", "in_progress", "completed", "paused", "dropped")
 READING_STATES = ("in_progress", "paused", "completed", "dropped")
@@ -481,6 +482,7 @@ def choose_cover(conn, login, pid, body, store):
     info = None
     if not row["local_path"]:
         try:
+            lease.release(conn)
             info = store.fetch(row["source_url"])        # network outside the transaction
         except CoverError as e:
             raise BadRequest("could not download that cover: {}".format(e)) from None
@@ -980,6 +982,7 @@ def fill_screen(conn, login, pid, tmdb, store):
     if row["locked"]:
         raise BadRequest("this item is locked")
     tid = row["tmdb"]
+    lease.release(conn)                         # TMDB answers without a pooled connection held
     if not tid:
         hit = tmdb.confident(row["kind"], row["title"], row["year"])
         if not hit:
@@ -993,6 +996,7 @@ def fill_screen(conn, login, pid, tmdb, store):
     watched = {r["season_number"] for r in conn.execute(
         "SELECT s.season_number FROM library.consumption c JOIN catalog.season s ON s.item_id = c.season_id"
         " WHERE c.item_id = %s AND c.deleted_at IS NULL", (row["id"],)).fetchall()}
+    lease.release(conn)
     covers = screen_posters(store, row["kind"], p, watched)
     with db.write_tx(conn, "tmdb", "console:" + (login or "unknown"), reason="fill from TMDB"):
         _, changes = screen.write(conn, row["kind"], p, covers, item=row["id"])

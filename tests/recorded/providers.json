@@ -1,0 +1,174 @@
+[
+ {
+  "url": "https://itunes.apple.com/search?term=lantern+harbour+Ivo+Testwriter&media=ebook&country=dk&limit=10",
+  "body": {
+   "resultCount": 1,
+   "results": [
+    {
+     "trackId": 990000501,
+     "trackName": "Lantern Harbour",
+     "artistName": "Ivo Testwriter",
+     "releaseDate": "2019-03-01T08:00:00Z",
+     "genres": [
+      "Fiction & Literature",
+      "Books"
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "url": "https://itunes.apple.com/search?term=lantern+harbour+Ivo+Testwriter&media=ebook&country=it&limit=10",
+  "body": {
+   "results": []
+  }
+ },
+ {
+  "url": "https://itunes.apple.com/search?term=lantern+harbour+Ivo+Testwriter&media=ebook&country=us&limit=10",
+  "body": {
+   "results": []
+  }
+ },
+ {
+  "url": "https://openlibrary.org/search.json?title=lantern+harbour&limit=6&fields=key%2Ctitle%2Cauthor_name%2Cfirst_publish_year%2Cisbn%2Ccover_i%2Clanguage%2Cedition_key%2Cnumber_of_pages_median%2Csubject%2Cedition_count%2Creadinglog_count&author=Ivo+Testwriter",
+  "body": {
+   "numFound": 1,
+   "docs": [
+    {
+     "key": "/works/OL990501W",
+     "title": "Lantern Harbour",
+     "author_name": [
+      "Ivo Testwriter"
+     ],
+     "first_publish_year": 2019,
+     "isbn": [
+      "9780999990506"
+     ],
+     "language": [
+      "eng"
+     ],
+     "edition_key": [
+      "OL990501M"
+     ],
+     "number_of_pages_median": 312,
+     "edition_count": 2
+    }
+   ]
+  }
+ },
+ {
+  "url": "https://itunes.apple.com/search?term=quiet+orchard+Ivo+Testwriter&media=ebook&country=dk&limit=10",
+  "body": {
+   "results": []
+  }
+ },
+ {
+  "url": "https://itunes.apple.com/search?term=quiet+orchard+Ivo+Testwriter&media=ebook&country=it&limit=10",
+  "body": {
+   "results": []
+  }
+ },
+ {
+  "url": "https://itunes.apple.com/search?term=quiet+orchard+Ivo+Testwriter&media=ebook&country=us&limit=10",
+  "body": {
+   "results": []
+  }
+ },
+ {
+  "url": "https://openlibrary.org/isbn/9780999990513.json",
+  "body": null
+ },
+ {
+  "url": "https://itunes.apple.com/lookup?isbn=9780999990513&country=dk",
+  "body": {
+   "resultCount": 1,
+   "results": [
+    {
+     "trackId": 990000513,
+     "trackName": "Salt Meridian",
+     "artistName": "Ivo Testwriter",
+     "releaseDate": "2018-06-01T07:00:00Z",
+     "description": "A made-up novel for the tests.",
+     "genres": [
+      "Fiction & Literature",
+      "Books"
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "url": "https://openlibrary.org/search.json?isbn=9780999990513&limit=3&fields=key%2Ctitle%2Csubtitle%2Cauthor_name%2Cfirst_publish_year%2Cseries_key%2Cseries_name%2Cseries_position",
+  "body": {
+   "numFound": 0,
+   "docs": []
+  }
+ },
+ {
+  "url": "https://openlibrary.org/search.json?title=salt+meridian&author=testwriter&limit=5&fields=key%2Ctitle%2Csubtitle%2Cauthor_name%2Cfirst_publish_year%2Cseries_key%2Cseries_name%2Cseries_position",
+  "body": {
+   "numFound": 0,
+   "docs": []
+  }
+ },
+ {
+  "url": "https://api.themoviedb.org/3/search/movie?api_key=testkey&include_adult=false&language=en-US&query=The+Paper+Lighthouse",
+  "body": {
+   "page": 1,
+   "total_results": 1,
+   "results": [
+    {
+     "id": 987650001,
+     "title": "The Paper Lighthouse",
+     "original_title": "The Paper Lighthouse",
+     "original_language": "en",
+     "release_date": "2001-04-02",
+     "overview": "A made-up film for the tests.",
+     "poster_path": null,
+     "popularity": 3.5
+    }
+   ]
+  }
+ },
+ {
+  "url": "https://api.themoviedb.org/3/movie/987650001?api_key=testkey&append_to_response=credits%2Cexternal_ids%2Ctranslations&language=en-US",
+  "body": {
+   "id": 987650001,
+   "title": "The Paper Lighthouse",
+   "original_title": "The Paper Lighthouse",
+   "original_language": "en",
+   "release_date": "2001-04-02",
+   "runtime": 97,
+   "overview": "A made-up film for the tests.",
+   "genres": [
+    {
+     "id": 18,
+     "name": "Drama"
+    }
+   ],
+   "production_countries": [
+    {
+     "iso_3166_1": "DK"
+    }
+   ],
+   "poster_path": null,
+   "external_ids": {},
+   "credits": {
+    "crew": [
+     {
+      "job": "Director",
+      "name": "Ola Maketest"
+     }
+    ],
+    "cast": [
+     {
+      "name": "Pia Notreal"
+     }
+    ]
+   },
+   "translations": {
+    "translations": []
+   }
+  }
+ }
+]
