@@ -247,6 +247,146 @@ def test_series_status_command_lists_then_changes(cfg, app, capsys):
     assert not any(pid in x for x in lines)
 
 
+# ------------------------------------------------------------------ Undo of deletes
+
+def test_delete_section_has_an_undo(c, app):
+    a, b, t = book(app), book(app), book(app)
+    sid = c.call("POST", "api/sections", {"name": uniq("Made-up shelf")})[1]["id"]
+    assert c.call("POST", "api/bulk", {"items": [a, b, t], "action": "section", "section": sid})[1]["done"] == 3
+    assert c.call("POST", "api/items/" + t + "/trash")[0] == 200
+    s, r = c.call("DELETE", "api/sections/" + sid)
+    assert s == 200 and set(r["items"]) == {a, b, t} and r["deletedAt"]
+    lib = c.call("GET", "api/library")[1]
+    assert sid not in [x["id"] for x in lib["sections"]] and {i["section"] for i in lib["items"] if i["id"] in (a, b)} == {None}
+    s, e = c.call("POST", "api/sections/" + sid + "/restore", {"items": r["items"], "expect": r["deletedAt"]})
+    assert s == 200, e
+    lib = c.call("GET", "api/library")[1]
+    assert sid in [x["id"] for x in lib["sections"]] and {i["section"] for i in lib["items"] if i["id"] in (a, b)} == {sid}
+    assert c.call("POST", "api/items/" + t + "/restore")[0] == 200            # the one in the trash went back too
+    assert next(i for i in c.call("GET", "api/library")[1]["items"] if i["id"] == t)["section"] == sid
+    sec = app.execute("SELECT id FROM library.section WHERE public_id = %s", (sid,)).fetchone()["id"]
+    assert last_reason(app, "library.section", {"id": sec}) == "undo"
+    assert c.call("POST", "api/sections/" + sid + "/restore", {"items": []})[0] == 404        # it is not deleted
+    # changed since: moved into another section, or deleted again later
+    first = r
+    s, r = c.call("DELETE", "api/sections/" + sid)
+    other = c.call("POST", "api/sections", {"name": uniq("Made-up other")})[1]["id"]
+    assert c.call("POST", "api/bulk", {"items": [a], "action": "section", "section": other})[1]["done"] == 1
+    s, e = c.call("POST", "api/sections/" + sid + "/restore", {"items": r["items"], "expect": r["deletedAt"]})
+    assert s == 409 and e["error"] == "Changed elsewhere, not undone"
+    s, e = c.call("POST", "api/sections/" + sid + "/restore", {"items": [b], "expect": first["deletedAt"]})
+    assert s == 409
+    assert sid not in [x["id"] for x in c.call("GET", "api/library")[1]["sections"]]
+
+
+def test_a_deleted_reading_comes_back(c, app):
+    pid = book(app)
+    s, d = c.call("POST", "api/items/" + pid + "/readings", {"state": "completed", "ended": "2022-03-04", "note": "kept"})
+    rid = d["readings"][0]["id"]
+    s, r = c.call("DELETE", "api/readings/" + rid)
+    assert s == 200 and r["deletedAt"] and detail(c, pid)["status"] == "planned"
+    s, d = c.call("POST", "api/readings/" + rid + "/restore", {"expect": r["deletedAt"]})
+    assert s == 200 and d["status"] == "completed" and [x["id"] for x in d["readings"]] == [rid]
+    assert d["readings"][0]["note"] == "kept"
+    cid = app.execute("SELECT id FROM library.consumption WHERE public_id = %s", (rid,)).fetchone()["id"]
+    assert last_reason(app, "library.consumption", {"id": cid}) == "undo"
+    assert c.call("POST", "api/readings/" + rid + "/restore", {})[0] == 404                    # not deleted
+    first = r
+    c.call("DELETE", "api/readings/" + rid)
+    s, e = c.call("POST", "api/readings/" + rid + "/restore", {"expect": first["deletedAt"]})
+    assert s == 409 and e["error"] == "Changed elsewhere, not undone"
+    # a To read status the owner chose stays: the delete did not make it
+    keep = book(app)
+    d = c.call("POST", "api/items/" + keep + "/readings", {"state": "completed", "ended": "2021"})[1]
+    rid2 = d["readings"][0]["id"]
+    c.call("POST", "api/items/" + keep + "/readings", {"state": "completed", "ended": "2022"})
+    assert c.call("POST", "api/items/" + keep + "/status", {"status": "planned"})[0] == 200        # to read again
+    r = c.call("DELETE", "api/readings/" + rid2)[1]
+    s, d = c.call("POST", "api/readings/" + rid2 + "/restore", {"expect": r["deletedAt"]})
+    assert s == 200 and d["status"] == "planned" and len(d["readings"]) == 2
+    # a reading set aside by "to read" comes back with its progress
+    aside = book(app)
+    d = c.call("POST", "api/items/" + aside + "/status", {"status": "in_progress", "date": "2024-01-01"})[1]
+    rid3 = d["readings"][0]["id"]
+    with tx(app):
+        app.execute("UPDATE library.consumption SET progress_pct = 42 WHERE public_id = %s", (rid3,))
+    assert c.call("POST", "api/items/" + aside + "/status", {"status": "planned"})[0] == 200
+    s, d = c.call("POST", "api/readings/" + rid3 + "/restore", {})
+    assert s == 200 and d["status"] == "in_progress" and float(d["readings"][0]["progress"]) == 42
+
+
+# ------------------------------------------------------------------ Undo refused when changed since
+
+def test_an_undo_is_refused_when_what_it_puts_back_changed(c, app):
+    a, b, x = book(app), book(app), book(app)
+    sid = c.call("POST", "api/shelves", {"name": uniq("Made-up collection")})[1]["id"]
+    s, r = c.call("POST", "api/shelves/" + sid + "/items", {"add": [a, b, x]})
+    before = r["items"]
+    after = c.call("POST", "api/shelves/" + sid + "/order", {"items": [b, a, x]})[1]["items"]
+    s, r = c.call("POST", "api/shelves/" + sid + "/order", {"items": before, "expect": after})
+    assert s == 200 and r["items"] == before
+    shelf = app.execute("SELECT id FROM library.shelf WHERE public_id = %s", (sid,)).fetchone()["id"]
+    assert last_reason(app, "library.shelf_item", {"shelf_id": shelf, "item_id": item_of(app, b)}) == "undo"
+    after = c.call("POST", "api/shelves/" + sid + "/order", {"items": [b, a, x]})[1]["items"]
+    assert c.call("POST", "api/shelves/" + sid + "/items", {"remove": [x]})[0] == 200          # another device
+    s, e = c.call("POST", "api/shelves/" + sid + "/order", {"items": before, "expect": after})
+    assert s == 409 and e["error"] == "Changed elsewhere, not undone"
+    assert c.call("POST", "api/shelves/" + sid + "/items", {})[1]["items"] == [b, a]              # x stays out
+    # a series' order
+    s, g = c.call("POST", "api/groups", {"kind": "book", "name": uniq("Made-up cycle"), "items": [a, b]})
+    assert s == 200, g
+    before = g["items"]
+    after = c.call("POST", "api/groups/" + g["id"] + "/order", {"items": before[::-1]})[1]["items"]
+    assert c.call("POST", "api/groups/" + g["id"] + "/items", {"remove": [after[0]]})[0] == 200   # another device
+    s, e = c.call("POST", "api/groups/" + g["id"] + "/order", {"items": before, "expect": after})
+    assert s == 409 and e["error"] == "Changed elsewhere, not undone"
+    assert c.call("POST", "api/groups/" + g["id"] + "/items", {})[1]["items"] == after[1:]
+    s, r = c.call("POST", "api/groups/" + g["id"] + "/order", {"items": after[1:], "expect": after[1:]})
+    assert s == 200
+    # the trash's Undo: refused after a later trash of the same item
+    s, r = c.call("POST", "api/items/" + x + "/trash")
+    first = r["deletedAt"]
+    assert c.call("POST", "api/items/" + x + "/restore", {"expect": first})[0] == 200
+    assert last_reason(app, "catalog.media_item", {"id": item_of(app, x)}) == "undo"
+    assert c.call("POST", "api/items/" + x + "/trash")[0] == 200
+    s, e = c.call("POST", "api/items/" + x + "/restore", {"expect": first})
+    assert s == 409 and e["error"] == "Changed elsewhere, not undone"
+    s, r = c.call("POST", "api/bulk", {"items": [x], "action": "restore", "expect": {x: first}})
+    assert s == 200 and r["done"] == 0 and r["errors"][0]["error"] == "Changed elsewhere, not undone"
+    assert c.call("POST", "api/items/" + x + "/restore", {})[0] == 200                         # the Trash page's restore
+    s, r = c.call("POST", "api/bulk", {"items": [x, a], "action": "trash"})
+    assert s == 200 and set(r["trashed"]) == {x, a}
+    s, r = c.call("POST", "api/bulk", {"items": [x, a], "action": "restore", "expect": r["trashed"]})
+    assert s == 200 and r["done"] == 2
+    hist = detail(c, x)["history"]
+    assert any(h.get("reason") == "undo" for h in hist)
+
+
+# ------------------------------------------------------------------ the trash's routes, by request
+
+def test_trash_routes(web, c, app):
+    from test_web import Client
+    x = book(app)
+    assert Client(web).call("POST", "api/items/" + x + "/trash")[0] == 401                     # locked
+    assert Client(web, login="someone@example.test").call("POST", "api/items/" + x + "/trash")[0] == 403
+    assert c.call("POST", "api/items/" + x + "/purge")[0] == 404                                # not in the trash
+    assert c.call("POST", "api/items/" + x + "/restore")[0] == 404
+    s, r = c.call("POST", "api/items/" + x + "/trash")
+    assert s == 200 and r["deletedAt"]
+    s, t = c.call("GET", "api/trash")
+    assert s == 200 and t["days"] == 30 and next(i for i in t["items"] if i["id"] == x)["deletedAt"]
+    assert x not in [i["id"] for i in c.call("GET", "api/library")[1]["items"]]
+    assert c.call("GET", "api/items/" + x)[0] == 404
+    assert c.call("POST", "api/items/" + x + "/trash")[0] == 404                                # already there
+    assert c.call("POST", "api/items/" + x + "/restore")[0] == 200
+    assert x in [i["id"] for i in c.call("GET", "api/library")[1]["items"]]
+    assert c.call("POST", "api/items/" + x + "/trash")[0] == 200
+    assert c.call("POST", "api/items/" + x + "/purge")[0] == 200
+    assert x not in [i["id"] for i in c.call("GET", "api/trash")[1]["items"]]
+    assert c.call("POST", "api/items/" + x + "/restore")[0] == 404                              # gone for good
+    assert app.execute("SELECT count(*) AS n FROM catalog.media_item WHERE public_id = %s", (x,)).fetchone()["n"] == 0
+
+
 def test_only_a_series_is_abandoned_with_a_finished_watch_alone(app):
     """The commit-time check (0036): Abandoned needs a dropped reading, or, for a series, a finished watch."""
     import psycopg

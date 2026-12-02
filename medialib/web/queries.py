@@ -222,7 +222,7 @@ def history(conn, iid, edition_ids, reading_ids, kind="book", limit=60):
                     changes[k] = [(r["old_row"] or {}).get(k), v]
         out.append({"at": iso(r["occurred_at"] or r["at"]), "what": what, "op": r["op"], "changes": changes,
                     "client": r["client"], "source": r["source"], "imported": r["client"] == "importer",
-                    "external": r["occurred_at"] is not None})
+                    "external": r["occurred_at"] is not None, "reason": r["reason"]})
     return out
 
 
@@ -250,7 +250,7 @@ def group_history(conn, r, kind, names):
         return []
     return [{"at": iso(r["occurred_at"] or r["at"]), "what": word, "op": "U", "changes": changes,
              "client": r["client"], "source": r["source"], "imported": r["client"] == "importer",
-             "external": r["occurred_at"] is not None}]
+             "external": r["occurred_at"] is not None, "reason": r["reason"]}]
 
 
 def detail(conn, pid):

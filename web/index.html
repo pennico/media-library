@@ -948,16 +948,17 @@ const serverApi = {
   addReading(id, body) { return this.send("POST", "api/items/" + id + "/readings", body); },
   editReading(rid, body) { return this.send("PATCH", "api/readings/" + rid, body); },
   deleteReading(rid) { return this.send("DELETE", "api/readings/" + rid, {}); },
+  restoreReading(rid, expect) { return this.send("POST", "api/readings/" + rid + "/restore", {expect}); },
   cover(id, cover) { return this.send("POST", "api/items/" + id + "/cover", {cover}); },
   newShelf(name, mediaKind) { return this.send("POST", "api/shelves", {name, mediaKind}); },
   editShelf(sid, body) { return this.send("PATCH", "api/shelves/" + sid, body); },
   deleteShelf(sid) { return this.send("DELETE", "api/shelves/" + sid, {}); },
   shelfItems(sid, body) { return this.send("POST", "api/shelves/" + sid + "/items", body); },
   move(sid, item, to) { return this.send("POST", "api/shelves/" + sid + "/move", {item, to}); },
-  orderShelf(sid, items) { return this.send("POST", "api/shelves/" + sid + "/order", {items}); },
+  orderShelf(sid, items, expect) { return this.send("POST", "api/shelves/" + sid + "/order", {items, expect}); },
   newGroup(kind, name, items, move, suggestion) { return this.send("POST", "api/groups", Object.assign({kind, name, items, move}, suggestion ? {suggestion} : {})); },
   groupItems(gid, body) { return this.send("POST", "api/groups/" + gid + "/items", body); },
-  orderGroup(gid, items) { return this.send("POST", "api/groups/" + gid + "/order", {items}); },
+  orderGroup(gid, items, expect) { return this.send("POST", "api/groups/" + gid + "/order", {items, expect}); },
   renameGroup(gid, name) { return this.send("PATCH", "api/groups/" + gid, {name}); },
   deleteGroup(gid) { return this.send("DELETE", "api/groups/" + gid, {}); },
   restoreGroup(gid) { return this.send("POST", "api/groups/" + gid + "/restore", {}); },
@@ -975,6 +976,7 @@ const serverApi = {
   newPlatform(label) { return this.send("POST", "api/platforms", {label}); },
   editSection(sid, body) { return this.send("PATCH", "api/sections/" + sid, body); },
   deleteSection(sid) { return this.send("DELETE", "api/sections/" + sid, {}); },
+  restoreSection(sid, items, expect) { return this.send("POST", "api/sections/" + sid + "/restore", {items, expect}); },
   tmdbSearch(kind, query, year) { return this.send("POST", "api/tmdb/search", {kind, query, year}); },
   tmdbAdd(kind, tmdb, status) { return this.send("POST", "api/tmdb/add", {kind, tmdb, status}); },
   addManual(body) { return this.send("POST", "api/add-manual", body); },
@@ -1630,18 +1632,17 @@ function bulkNewForm(btn) {
 // (each for exactly the items its action changed; what it could not put back is said)
 const undoSaid = (r, msg) => r.errors?.length ? toast(`${msg}: ${r.done} back, ${r.errors.length} not (${r.errors.slice(0, 2).map(e => e.title + ": " + e.error).join("; ")})`, true) : toast(msg);
 const focusUndo = () => { if (document.activeElement === document.body || !document.activeElement) $("toasts").lastElementChild?.querySelector(".tact")?.focus({preventScroll: true}); };
-// D88: Delete section's Undo makes the section again (the API has no restore of a deleted section yet): the
-// same name, its place among the sections, and the items that were in it (one in the trash then is not put back)
-const undoSectionDelete = (name, at, items) => () => act(async () => {
-  const s = await api.newSection(name), order = (LIB.sections || []).filter(x => x.kind === "manual" && x.id !== s.id).map(x => x.id);
-  if (at >= 0 && at < order.length) { order.splice(at, 0, s.id); for (let k = 0; k < order.length; k++) await api.editSection(order[k], {position: k + 1}); }
-  const r = items.length ? await api.bulk({items, action: "section", section: s.id}) : {done: 0, errors: []};
+// D88, D93: Delete section's Undo brings the section back (its id, place and history) with the items the delete
+// answered (those in the trash too); refused (409) when one of them moved to another section since
+const undoSectionDelete = (sid, del) => () => act(async () => {
+  await api.restoreSection(sid, del.items || [], del.deletedAt);
   LIB = await api.library();
-  if (!st.section && st.view === "shelf") { st.section = s.id; st.shelf = allShelf(st.kind)?.id; st.selected = null; st.sel.clear(); }
-  render(); undoSaid(r, "Undone");
-}, null, "undo:section:" + name);
-const undoTrash = ids => () => act(async () => {
-  const r = await api.bulk({items: ids, action: "restore"}); st.trash = null; LIB = await api.library(); render(); undoSaid(r, "Undone");
+  if (!st.section && st.view === "shelf") { st.section = sid; st.shelf = allShelf(st.kind)?.id; st.selected = null; st.sel.clear(); }
+  render(); toast("Undone");
+}, null, "undo:section:" + sid);
+// expect: {id: the time its trash answered}, so an Undo does not take back a later trash from elsewhere (D93)
+const undoTrash = (ids, expect) => () => act(async () => {
+  const r = await api.bulk({items: ids, action: "restore", expect}); st.trash = null; LIB = await api.library(); render(); undoSaid(r, "Undone");
 }, null, "undo:" + ids.join(","));
 function undoSections(was) {          // was: [[id, its section before]]
   return () => act(async () => {
@@ -2961,7 +2962,7 @@ function historyHtml(h, kind) {
     const who = x.client?.startsWith("console:") ? "you" : x.imported ? "importer" : x.client?.startsWith("joplin:") ? "your Joplin note"
       : x.client?.startsWith("kosync:") ? "Readest (" + x.client.slice(7) + ")" : x.client;
     const what = x.op === "I" ? `Added ${x.what}` : x.op === "D" ? `Removed ${x.what}` : Object.entries(x.changes).map(([k, [a, b]]) => `${k.replace(/_/g, " ")}: ${show(k, a)} → ${show(k, b)}`).join("; ") || `Changed ${x.what}`;
-    return `<div><span class="when">${esc(x.at ? fmtStamp(x.at) : "")} · ${esc(who)}${x.source ? " · from " + esc(SRC[x.source] || x.source) : ""}${x.external ? " (Yamtrack history)" : ""}</span><br>${esc(what)}</div>`;
+    return `<div><span class="when">${esc(x.at ? fmtStamp(x.at) : "")} · ${esc(who)}${x.source ? " · from " + esc(SRC[x.source] || x.source) : ""}${x.external ? " (Yamtrack history)" : ""}${x.reason === "undo" ? " (undo)" : ""}</span><br>${esc(what)}</div>`;
   }).join("");
 }
 
@@ -3026,12 +3027,12 @@ document.addEventListener("click", async e => {
     if (!canEdit()) return act(GATE);
     const key = del.dataset.delkey, ids = del.dataset.del.split(","), row = st.tableEdit && del.closest("tr.editing");
     st.delAsk = null;
-    if (row) { await act(async () => { await api.bulk({items: ids, action: "trash"}); row.remove(); LIB.items = LIB.items.filter(x => !ids.includes(x.id)); renderSide();
-      toast("Moved to the trash", false, {label: "Undo", run: undoTrash(ids)}); focusUndo(); }); return; }   // (one row: trashed, or it threw)
+    if (row) { await act(async () => { const r = await api.bulk({items: ids, action: "trash"}); row.remove(); LIB.items = LIB.items.filter(x => !ids.includes(x.id)); renderSide();
+      toast("Moved to the trash", false, {label: "Undo", run: undoTrash(ids, r.trashed)}); focusUndo(); }); return; }   // (one row: trashed, or it threw)
     await act(async () => { const r = await api.bulk({items: ids, action: "trash"}), ok = doneIds(ids, r); LIB = await api.library();
       for (const i of ids) st.sel.delete(i);
       if (ids.includes(st.selected) || st.selected === key) { st.selected = null; st.detail = null; }
-      render(); toast(ids.length > 1 ? r.done + " moved to the trash" : "Moved to the trash", !!r.errors.length, ok.length ? {label: "Undo", run: undoTrash(ok)} : null); focusUndo(); });
+      render(); toast(ids.length > 1 ? r.done + " moved to the trash" : "Moved to the trash", !!r.errors.length, ok.length ? {label: "Undo", run: undoTrash(ok, r.trashed)} : null); focusUndo(); });
     return;
   }
   if (e.target.matches?.("label.lhit")) return;                 // the browser clicks its check next (D90)
@@ -3047,10 +3048,9 @@ document.addEventListener("click", async e => {
   if (t.dataset.section) { st.q = ""; st.section = t.dataset.section; st.shelf = allShelf(st.kind)?.id; st.view = "shelf"; st.selected = null; st.sel.clear();
     st.filter = "all"; st.listSort = null; render(); return; }
   if (t.id === "section-menu") return sectionMenu();
-  if (t.id === "sc-delete") { const sid = st.section, name = sectionOf(sid)?.name, at = (LIB.sections || []).filter(x => x.kind === "manual").findIndex(x => x.id === sid),
-      items = LIB.items.filter(i => i.section === sid).map(i => i.id);
-    await act(async () => { await api.deleteSection(sid); LIB = await api.library(); st.section = null; st.selected = null; render();
-      toast("Section deleted: its items are back in the library", false, {label: "Undo", run: undoSectionDelete(name, at, items)}); focusUndo(); }); return; }
+  if (t.id === "sc-delete") { const sid = st.section;
+    await act(async () => { const del = await api.deleteSection(sid); LIB = await api.library(); st.section = null; st.selected = null; render();
+      toast("Section deleted: its items are back in the library", false, {label: "Undo", run: undoSectionDelete(sid, del)}); focusUndo(); }); return; }
   if (t.dataset.bulk) {
     const b = t.dataset.bulk, done = LABEL[st.kind].completed.toLowerCase();
     if (b === "clear") { st.sel.clear(); selChanged(); return; }
@@ -3121,8 +3121,8 @@ document.addEventListener("click", async e => {
   if (t.dataset.purgeask) { if (!canEdit()) return act(GATE); st.confirmPurge = t.dataset.purgeask; renderTrash(); return; }
   if (t.dataset.purgecancel) { st.confirmPurge = null; renderTrash(); return; }
   if (t.dataset.purge) { await act(async () => { await api.purgeItem(t.dataset.purge); st.trash = null; st.confirmPurge = null; LIB = await api.library(); render(); }, "Deleted for good", "purge:" + t.dataset.purge); return; }
-  if (t.id === "d-trash") { const tid = st.selected; await act(async () => { await api.trashItem(tid); st.selected = null; st.detail = null; st.confirmTrash = false; LIB = await api.library(); render();
-    toast("Moved to the trash", false, {label: "Undo", run: undoTrash([tid])}); focusUndo(); }); return; }    // no asking: Undo is in the message (D88)
+  if (t.id === "d-trash") { const tid = st.selected; await act(async () => { const r = await api.trashItem(tid); st.selected = null; st.detail = null; st.confirmTrash = false; LIB = await api.library(); render();
+    toast("Moved to the trash", false, {label: "Undo", run: undoTrash([tid], r.deletedAt ? {[tid]: r.deletedAt} : undefined)}); focusUndo(); }); return; }    // no asking: Undo is in the message (D88)
   if (t.id === "fl-findset") { if (!canEdit()) return act(GATE); st.findEdit = !st.findEdit; renderDetail(); if (st.findEdit) $("fd-url")?.focus(); return; }
   if (t.id === "fd-cancel") { st.findEdit = false; renderDetail(); return; }
   if (t.id === "fd-save" || t.id === "fd-reset") { const body = t.id === "fd-reset" ? {reset: true} : {url: $("fd-url").value, label: $("fd-label").value};
@@ -3196,7 +3196,11 @@ document.addEventListener("click", async e => {
   if (t.id === "rd-add") { if (!canEdit()) return act(GATE); st.readingEdit = "new"; renderDetail(); return; }
   if (t.dataset.redit) { st.readingEdit = t.dataset.redit; renderDetail(); return; }
   if (t.id === "rf-cancel") { st.readingEdit = null; renderDetail(); return; }
-  if (t.id === "rf-delete") { const rid = st.readingEdit; if (await act(async () => { await api.deleteReading(rid); await afterItemChange(); }, "Reading deleted")) st.readingEdit = null; renderDetail(); return; }
+  if (t.id === "rf-delete") { const rid = st.readingEdit, id = st.selected;
+    if (await act(async () => { const r = await api.deleteReading(rid); await afterItemChange();
+      toast("Reading deleted", false, r?.deletedAt ? {label: "Undo", run: () => act(async () => { const d = await api.restoreReading(rid, r.deletedAt);   // D53, D93
+        if (st.selected === id) { await afterItemChange(d); renderDetail(); } else mergeRows(await api.rows([id])); toast("Undone"); }, null, "undo:reading:" + rid)} : null); focusUndo(); })) st.readingEdit = null;
+    renderDetail(); return; }
   if (t.id === "ed-edit") { if (!canEdit()) return act(GATE); st.editing = true; renderDetail(); return; }
   if (t.id === "ef-cancel") { st.editing = false; renderDetail(); return; }
   if (t.dataset.cover) { if (t.getAttribute("aria-pressed") === "true") return; await act(async () => afterItemChange(await api.cover(id, +t.dataset.cover)), "Cover changed"); return; }
@@ -3380,12 +3384,13 @@ async function collChange(shelf, call, msg, undo) {
   const before = [...shelf.items], sid = shelf.id, ukey = "undo:coll:" + sid + ":" + (++COLL.seq);
   const take = r => { const s = LIB.shelves.find(x => x.id === sid); if (s && r?.items) s.items = r.items; LIBREV++; };
   return act(async () => {
-    take(await call());
+    const r = await call(); take(r);
     renderDatabase();
-    toast(msg, false, {label: "Undo", run: () => act(async () => { take(await undo(before)); renderDatabase(); toast("Undone"); }, null, ukey)});
+    toast(msg, false, {label: "Undo", run: () => act(async () => { take(await undo(before, r?.items)); renderDatabase(); toast("Undone"); }, null, ukey)});
   }, null, "coll:" + sid);
 }
-const undoOrder = sid => before => api.orderShelf(sid, before);
+// after: the order the change answered; the server refuses (409) when it is not the order any more (D93)
+const undoOrder = sid => (before, after) => api.orderShelf(sid, before, after);
 function collAdd(id) {
   const s = manualShelf(), i = LIB.items.find(x => x.id === id); if (!s || !i) return;
   return collChange(s, () => api.shelfItems(s.id, {add: [id]}), `Added ${tt(i)}`, () => api.shelfItems(s.id, {remove: [id]}));
@@ -3494,23 +3499,25 @@ function groupAct(call, msg, undo, key) {
     toast(msg, false, undo ? {label: "Undo", run: () => act(async () => { await undo(); groupRedraw(); toast("Undone"); }, null, ukey)} : null);
   }, null, key || "grp");
 }
-// put back the groups the items were in before (each group's order from before), and take out those that were in none
-async function undoMoves(befores, out) {
+// put back the groups the items were in before (each group's order from before), and take out those that were in none;
+// afters: each group's order right after the change, refused (409) when it changed since (D93)
+async function undoMoves(befores, out, afters) {
   if (out.length) { const r = await api.leaveGroups(out); dropIds(r.left); LIB.groups = r.groups; }
-  for (const [gid, order] of Object.entries(befores)) if (order.length) takeGroup(await api.orderGroup(gid, order));
+  for (const [gid, order] of Object.entries(befores)) if (order.length) takeGroup(await api.orderGroup(gid, order, afters?.[gid]));
 }
+const ordersOf = gids => Object.fromEntries(gids.map(g => [g, orderOf(g)]));
 const dropIds = ids => { const s = new Set(ids); LIB.items.forEach((x, k) => { if (s.has(x.id) && x.coll) LIB.items[k] = {...x, coll: null}; }); LIBREV++; };
 function groupCreate(name) {
   const kind = st.kind, ids = [...st.sel], items = ids.map(id => LIB.items.find(i => i.id === id)).filter(Boolean);
   if (!name || !items.length) return;
   const befores = Object.fromEntries([...new Set(items.filter(i => i.coll).map(i => i.coll.id))].map(g => [g, orderOf(g)]));
-  let made = null;
+  let made = null, afters = null;
   return groupAct(async () => {
     const r = await api.newGroup(kind, name, items.map(i => i.id), !!Object.keys(befores).length);
-    made = r.id; takeGroup(r); closeBulkPop(); st.sel.clear(); selChanged();
+    made = r.id; takeGroup(r); afters = ordersOf(Object.keys(befores)); closeBulkPop(); st.sel.clear(); selChanged();
   }, `${gword(kind, 3)} “${name}” created${Object.keys(befores).length ? ": " + items.filter(i => i.coll).length + " moved from another" : ""}`, async () => {
     const r = await api.deleteGroup(made); dropGroup(made); LIB.groups = r.groups;
-    await undoMoves(befores, []);
+    await undoMoves(befores, [], afters);
   }, "grp-new");
 }
 function groupAdd(gid, ids, fromBar, sug) {          // sug: a suggestion's name key (D85: placed by its numbers)
@@ -3518,13 +3525,15 @@ function groupAdd(gid, ids, fromBar, sug) {          // sug: a suggestion's name
   if (!items.length) { toast(`Already in ${g.name}`); return; }
   const moved = items.filter(i => i.coll), befores = Object.fromEntries([...new Set(moved.map(i => i.coll.id))].map(x => [x, orderOf(x)]));
   const fresh = items.filter(i => !i.coll).map(i => i.id), before = orderOf(gid);
+  let afters = null;
   return groupAct(async () => {
     takeGroup(await api.groupItems(gid, Object.assign({add: items.map(i => i.id), move: true}, sug ? {suggestion: sug} : {})));
+    afters = ordersOf([gid, ...Object.keys(befores)]);
     if (fromBar) { st.sel.clear(); selChanged(); }
     if (sug) { SUG.form = null; await sugRefresh(ids); }
   }, `Added to ${g.name}${moved.length ? ": " + moved.length + " moved from another" : ""}`, async () => {
-    takeGroup(await api.orderGroup(gid, before.length ? before : orderOf(gid)));        // its own order first
-    await undoMoves(befores, fresh);
+    takeGroup(await api.orderGroup(gid, before.length ? before : afters[gid], afters[gid]));        // its own order first
+    await undoMoves(befores, fresh, afters);
     if (sug) await sugRefresh(ids);
   });
 }
@@ -3532,11 +3541,12 @@ function groupLeave(ids, fromBar) {
   const items = ids.map(id => LIB.items.find(i => i.id === id)).filter(i => i?.coll); if (!items.length) return;
   const befores = Object.fromEntries([...new Set(items.map(i => i.coll.id))].map(g => [g, orderOf(g)])), kind = items[0].kind;
   const one = items.length === 1 ? items[0] : null, names = [...new Set(items.map(i => i.coll.name))];
+  let afters = null;
   return groupAct(async () => {
-    const r = await api.leaveGroups(items.map(i => i.id)); dropIds(r.left); LIB.groups = r.groups;
+    const r = await api.leaveGroups(items.map(i => i.id)); dropIds(r.left); LIB.groups = r.groups; afters = ordersOf(Object.keys(befores));
     if (fromBar) { st.sel.clear(); selChanged(); }
   }, one ? `${tt(one)} is out of ${one.coll.name}` : `${items.length} out of ${names.length === 1 ? names[0] : "their " + gword(kind)}`,
-  () => undoMoves(befores, []));
+  () => undoMoves(befores, [], afters));
 }
 function groupRemove(gid, ids) { return groupLeave(ids.filter(id => LIB.items.find(i => i.id === id)?.coll?.id === gid), false); }
 function groupMove(gid, id, how) {
@@ -3544,7 +3554,7 @@ function groupMove(gid, id, how) {
   const to = how === "top" ? 0 : how === "up" ? k - 1 : k + 1; if (to < 0 || to >= order.length || to === k) return;
   const before = [...order]; order.splice(k, 1); order.splice(to, 0, id);
   return groupAct(async () => takeGroup(await api.orderGroup(gid, order)), how === "top" ? "Moved to the top" : "Moved " + (how === "up" ? "up" : "down"),
-    async () => takeGroup(await api.orderGroup(gid, before)), "grp:" + gid);
+    async () => takeGroup(await api.orderGroup(gid, before, order)), "grp:" + gid);
 }
 function groupRename(gid, name) {
   const g = groupOf(gid); if (!g || !name || name === g.name) return;
@@ -3838,7 +3848,7 @@ function enableDrag(grid) {
       const before = [...shelf.items], sid = shelf.id, ukey = "undo:drag:" + sid + ":" + (++COLL.seq);
       shelf.items = order; LIBREV++; renderDatabase();
       try { for (const [m, to] of steps) await api.move(shelf.id, m, to); } catch (er) { toast(er.message, true); LIB = await api.library(); renderDatabase(); return; }
-      toast("Moved", false, {label: "Undo", run: () => act(async () => { const r = await api.orderShelf(sid, before), s = LIB.shelves.find(x => x.id === sid);
+      toast("Moved", false, {label: "Undo", run: () => act(async () => { const r = await api.orderShelf(sid, before, order), s = LIB.shelves.find(x => x.id === sid);
         if (s) s.items = r.items; LIBREV++; renderDatabase(); toast("Undone"); }, null, ukey)});
     };
     const cleanup = () => {

@@ -28,15 +28,21 @@ class BadRequest(ValueError):
     pass
 
 
+class Changed(BadRequest):
+    """An Undo refused: what it would put back changed since the page saw it (409; D93)."""
+    def __init__(self, msg="Changed elsewhere, not undone"):
+        super().__init__(msg)
+
+
 _row = threading.local()
 
 
 @contextlib.contextmanager
-def tx(conn, login):
+def tx(conn, login, reason=None):
     if getattr(_row, "conn", None) is conn:       # inside one_tx(): the writes join its transaction
         yield conn
         return
-    with db.write_tx(conn, "owner", "console:" + (login or "unknown")) as c:
+    with db.write_tx(conn, "owner", "console:" + (login or "unknown"), reason) as c:
         yield c
 
 
@@ -476,13 +482,16 @@ def add_reading(conn, login, pid, body):
 
 
 def edit_reading(conn, login, rid, body, delete=False):
+    """A reading's / watch's change, or its delete (soft: restore_reading is the Undo) -> on a delete, the time of it."""
     with tx(conn, login):
         row = conn.execute("SELECT id, item_id, season_id FROM library.consumption WHERE public_id = %s AND deleted_at IS NULL",
                            (rid,)).fetchone()
         if not row:
             raise LookupError("no such reading")
+        at = None
         if delete:
-            conn.execute("UPDATE library.consumption SET deleted_at = now() WHERE id = %s", (row["id"],))
+            at = conn.execute("UPDATE library.consumption SET deleted_at = now() WHERE id = %s RETURNING deleted_at",
+                              (row["id"],)).fetchone()["deleted_at"]
         else:
             cols = reading_cols(conn, body, row["item_id"])
             if "season_id" in cols and cols["season_id"] is None:
@@ -491,6 +500,35 @@ def edit_reading(conn, login, rid, body, delete=False):
                 season_episodes(conn, row["season_id"], cols.get("episodes"))
             update(conn, "library.consumption", "id", row["id"], cols)
         sync_status(conn, row["item_id"])
+    return at
+
+
+def same_time(expect, at):
+    """`expect` (the time a delete answered, as the page kept it) is `at`."""
+    try:
+        return at is not None and datetime.datetime.fromisoformat(str(expect)) == at
+    except ValueError:
+        raise BadRequest("expect must be the time the delete answered") from None
+
+
+def restore_reading(conn, login, rid, body):
+    """The Undo of a reading's / watch's delete (or of one set aside by "to read"): it is back as it was, progress
+    included, and the status follows it as after adding it. {expect}: the time the delete answered; another delete
+    since (a restore and a delete again) refuses. -> the item's id."""
+    with tx(conn, login, "undo"):
+        row = conn.execute("""SELECT c.id, c.item_id, c.state, c.deleted_at, i.public_id::text AS pid
+                                FROM library.consumption c JOIN catalog.media_item i ON i.id = c.item_id
+                               WHERE c.public_id = %s AND c.deleted_at IS NOT NULL""", (rid,)).fetchone()
+        if not row:
+            raise LookupError("no such deleted reading")
+        if body.get("expect") is not None and not same_time(body["expect"], row["deleted_at"]):
+            raise Changed()
+        conn.execute("UPDATE library.consumption SET deleted_at = NULL WHERE id = %s", (row["id"],))
+        if row["state"] in ("completed", "dropped"):      # the delete made it To read (same transaction, same time)
+            conn.execute("UPDATE library.entry SET status = %s, status_changed_at = now() WHERE item_id = %s"
+                         " AND status = 'planned' AND status_changed_at = %s", (row["state"], row["item_id"], row["deleted_at"]))
+        sync_status(conn, row["item_id"])
+    return row["pid"]
 
 
 # ------------------------------------------------------------------ covers
@@ -624,6 +662,14 @@ def shelf_items(conn, login, sid, body):
 ORDER_MAX = 20000
 
 
+def expect_order(body):
+    """An Undo's {expect}: the members in order as the page last saw them (D93); None for a plain write."""
+    v = body.get("expect")
+    if v is not None and (not isinstance(v, list) or len(v) > ORDER_MAX or not all(isinstance(x, str) for x in v)):
+        raise BadRequest("expect must be the list of item ids the page shows")
+    return v
+
+
 def order_shelf(conn, login, sid, body):
     """A collection's order in one go (D70): {items: [item ids]} come first, in that order; ones not in it yet join
     it there; members not named (in the trash, or left out) keep their order after them. Nothing leaves the
@@ -633,8 +679,11 @@ def order_shelf(conn, login, sid, body):
         raise BadRequest("items must be a list of item ids")
     if len(set(pids)) != len(pids):
         raise BadRequest("an item is named twice")
-    with tx(conn, login):
+    expect = expect_order(body)
+    with tx(conn, login, None if expect is None else "undo"):
         s = shelf_row(conn, sid)
+        if expect is not None and shelf_members(conn, s["id"]) != expect:
+            raise Changed()
         want = []
         for pid in pids:
             ids = ids_for(conn, pid)
@@ -821,7 +870,7 @@ TRASH_DAYS = 30
 
 
 def _trashed(conn, pid):
-    row = conn.execute("SELECT id, title FROM catalog.media_item WHERE public_id = %s AND deleted_at IS NOT NULL"
+    row = conn.execute("SELECT id, title, deleted_at FROM catalog.media_item WHERE public_id = %s AND deleted_at IS NOT NULL"
                        " AND kind IN ('book', 'movie', 'series')", (pid,)).fetchone()
     if not row:
         raise LookupError("no such item in the trash")
@@ -829,18 +878,23 @@ def _trashed(conn, pid):
 
 
 def trash_item(conn, login, pid):
-    """Move to the trash: hidden everywhere, back with restore_item for 30 days."""
+    """Move to the trash: hidden everywhere, back with restore_item for 30 days. -> the time of it."""
     with tx(conn, login):
         ids = ids_for(conn, pid)
         if ids["kind"] not in ("book", "movie", "series"):
             raise BadRequest("only books, movies and series go to the trash")
         conn.execute("UPDATE library.entry SET deleted_at = now() WHERE item_id = %s", (ids["id"],))
-        conn.execute("UPDATE catalog.media_item SET deleted_at = now() WHERE id = %s", (ids["id"],))
+        return conn.execute("UPDATE catalog.media_item SET deleted_at = now() WHERE id = %s RETURNING deleted_at",
+                            (ids["id"],)).fetchone()["deleted_at"]
 
 
-def restore_item(conn, login, pid):
-    with tx(conn, login):
+def restore_item(conn, login, pid, expect=None, undo=False):
+    """Out of the trash. An Undo sends {expect}: the time its trash answered; a later trash (restored and trashed
+    again elsewhere) refuses (D93)."""
+    with tx(conn, login, "undo" if undo or expect is not None else None):
         row = _trashed(conn, pid)
+        if expect is not None and not same_time(expect, row["deleted_at"]):
+            raise Changed()
         conn.execute("UPDATE catalog.media_item SET deleted_at = NULL WHERE id = %s", (row["id"],))
         conn.execute("UPDATE library.entry SET deleted_at = NULL WHERE item_id = %s", (row["id"],))
 
@@ -1086,13 +1140,44 @@ def edit_section(conn, login, sid, body):
 
 
 def delete_section(conn, login, sid):
-    """The section goes; what was in it goes back to the main library (nothing is deleted)."""
+    """The section goes; what was in it goes back to the main library (nothing is deleted). Soft: restore_section
+    (the Undo) brings it back with what was in it. -> {items: the ids that were in it, the trash's too, deletedAt}."""
     with tx(conn, login):
         s = section_row(conn, sid)
         if s["kind"] != "manual":
             raise BadRequest("the built-in sections cannot be deleted")
-        conn.execute("UPDATE library.entry SET section_id = NULL WHERE section_id = %s", (s["id"],))
-        conn.execute("UPDATE library.section SET deleted_at = now() WHERE id = %s", (s["id"],))
+        items = [r["pid"] for r in conn.execute(
+            "UPDATE library.entry e SET section_id = NULL FROM catalog.media_item i WHERE i.id = e.item_id"
+            " AND e.section_id = %s RETURNING i.public_id::text AS pid", (s["id"],)).fetchall()]
+        at = conn.execute("UPDATE library.section SET deleted_at = now() WHERE id = %s RETURNING deleted_at",
+                          (s["id"],)).fetchone()["deleted_at"]
+    return {"items": items, "deletedAt": at.isoformat()}
+
+
+def restore_section(conn, login, sid, body):
+    """The Undo of Delete section: {items (what the delete answered), expect (its deletedAt)}. The section is back in
+    its place, with its id and its history, and the items go back in it. Refused (409) when something changed since:
+    another delete of it, a section of that name again, or one of the items moved into another section."""
+    pids = body.get("items") or []
+    if not isinstance(pids, list) or len(pids) > BULK_MAX or not all(isinstance(x, str) for x in pids):
+        raise BadRequest("items must be a list of item ids")
+    with tx(conn, login, "undo"):
+        s = conn.execute("SELECT * FROM library.section WHERE public_id = %s AND deleted_at IS NOT NULL AND kind = 'manual'",
+                         (sid,)).fetchone()
+        if not s:
+            raise LookupError("no such section among the deleted ones")
+        if body.get("expect") is not None and not same_time(body["expect"], s["deleted_at"]):
+            raise Changed()
+        if conn.execute("SELECT 1 AS x FROM library.section WHERE deleted_at IS NULL"
+                        " AND lower(catalog.f_unaccent(name)) = lower(catalog.f_unaccent(%s))", (s["name"],)).fetchone():
+            raise Changed("Changed elsewhere, not undone: there is a section called {} again".format(s["name"]))
+        rows = conn.execute("SELECT e.item_id, e.section_id FROM library.entry e JOIN catalog.media_item i ON i.id = e.item_id"
+                            " WHERE i.public_id::text = ANY(%s::text[])", (list(pids),)).fetchall()
+        if any(r["section_id"] is not None for r in rows):
+            raise Changed()
+        conn.execute("UPDATE library.section SET deleted_at = NULL WHERE id = %s", (s["id"],))
+        conn.execute("UPDATE library.entry SET section_id = %s WHERE item_id = ANY(%s::bigint[])",
+                     (s["id"], [r["item_id"] for r in rows]))
 
 
 def builtin_section(conn, kind):
@@ -1139,13 +1224,16 @@ def bulk(conn, login, body):
             raise BadRequest("nothing to change")
     if action == "status" and body.get("status") not in STATUSES:
         raise BadRequest("status must be one of " + ", ".join(STATUSES))
-    done, errors = 0, []
+    expect = body.get("expect") if action == "restore" else None
+    if expect is not None and not isinstance(expect, dict):
+        raise BadRequest("expect must map item ids to the times their trash answered")
+    done, errors, trashed = 0, [], {}
     for pid in items:
         try:
             if action == "trash":
-                trash_item(conn, login, pid)
+                trashed[pid] = trash_item(conn, login, pid).isoformat()
             elif action == "restore":                 # the Undo of a trash
-                restore_item(conn, login, pid)
+                restore_item(conn, login, pid, (expect or {}).get(pid), undo=True)
             elif action == "status":
                 set_status(conn, login, pid, {"status": body["status"]})
             elif action == "collection":
@@ -1157,7 +1245,7 @@ def bulk(conn, login, body):
             errors.append({"id": pid, "title": title_of(conn, pid), "error": str(e)})
         except psycopg.Error as e:           # a database rule (a movie into a book collection…): that item only
             errors.append({"id": pid, "title": title_of(conn, pid), "error": e.diag.message_primary or type(e).__name__})
-    return {"done": done, "errors": errors}
+    return dict({"done": done, "errors": errors}, **({"trashed": trashed} if action == "trash" else {}))
 
 
 def title_of(conn, pid):
@@ -1391,8 +1479,11 @@ def group_items(conn, login, gid, body):
 def order_group(conn, login, gid, body):
     """{items}: the order (D70's rule, kept for the trash: members not named keep their place). Items not in it
     join it, from another group too: that is what an Undo sends back."""
-    with tx(conn, login):
+    expect = expect_order(body)
+    with tx(conn, login, None if expect is None else "undo"):
         g = group_row(conn, gid)
+        if expect is not None and groups.live_order(conn, g["id"]) != expect:
+            raise Changed()
         items = _group_items(conn, g["media_kind"], body.get("items"))
         groups.set_order(conn, g["id"], [iid for _, iid, _ in items])
         return group_result(conn, g)
@@ -1420,7 +1511,7 @@ def delete_group(conn, login, gid):
 
 
 def restore_group(conn, login, gid):
-    with tx(conn, login):
+    with tx(conn, login, "undo"):
         g = group_row(conn, gid, deleted=True)
         conn.execute("UPDATE catalog.item_group SET deleted_at = NULL WHERE id = %s", (g["id"],))
         return group_result(conn, group_row(conn, gid))
