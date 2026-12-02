@@ -4,6 +4,9 @@ the note, and that a second run adds nothing twice. No network: fakes stand in f
 import datetime
 import io
 import json
+import os
+import shutil
+import subprocess
 import uuid
 
 import pytest
@@ -306,6 +309,16 @@ def test_the_same_line_twice_once_trimmed_on_the_read_list(app):
     s, plan = go("{}\n{}\n".format(amb, line), 2)
     assert plan["notes"][0]["remove"] == [line] and fill.added == [sure]
     assert "different authors" in lines_of(app, nid)[amb]["problem"], "looked up again, not the old reason"
+
+
+def test_the_client_deletes_only_a_line_that_is_there_once():
+    """deploy/joplin/lists.mjs strip, run by tests/joplin_strip.test.mjs (plain Node 22, no npm install)."""
+    node = shutil.which("node")
+    if not node or subprocess.run([node, "-e", "require('node:sqlite')"], capture_output=True).returncode:
+        pytest.skip("needs Node 22 with node:sqlite")
+    r = subprocess.run([node, "--test", os.path.join(os.path.dirname(__file__), "joplin_strip.test.mjs")],
+                       capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stdout[-4000:] + r.stderr[-2000:]
 
 
 def test_the_console_sees_the_lists_and_the_health_check_follows(cfg, app):
