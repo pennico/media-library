@@ -153,3 +153,116 @@ def test_no_more_episodes_than_the_season_has(c, app):
     assert c.call("PATCH", "api/readings/" + rid, {"episodes": 5})[0] == 200
     s, d = c.call("POST", "api/items/" + pid + "/readings", {"state": "completed", "season": 2, "episodes": 60, "ended": "2022"})
     assert s == 200                         # season 2's count is not known
+
+
+# ------------------------------------------------------------------ a series' status from its seasons
+
+def test_a_series_is_watched_or_abandoned_by_its_seasons(c, app):
+    pid = series(app, ["2015-01-01", "2016-01-01", "2024-03-01", None])
+    s, d = c.call("POST", "api/items/" + pid + "/readings", {"state": "completed", "season": 1, "ended": "2023-05"})
+    assert s == 200 and d["status"] == "dropped"           # season 2 had aired and was skipped
+    s, d = c.call("POST", "api/items/" + pid + "/readings", {"state": "completed", "season": 2, "ended": "2023-06-01"})
+    assert s == 200 and d["status"] == "completed"         # season 3 aired after the last watch: a new one
+    s2 = next(r["id"] for r in d["readings"] if r["season"] == 2)
+    assert c.call("DELETE", "api/readings/" + s2)[0] == 200
+    assert detail(c, pid)["status"] == "dropped"
+    item = next(i for i in c.call("GET", "api/library")[1]["items"] if i["id"] == pid)
+    assert item["seasonsAired"] == 3 and item["seasonWatches"]["done"] == 1   # season 4 has no air date yet
+    # a watch of the whole series covers the seasons aired by its end
+    whole = series(app, ["2015-01-01", "2016-01-01"])
+    s, d = c.call("POST", "api/items/" + whole + "/readings", {"state": "completed", "ended": "2023"})
+    assert s == 200 and d["status"] == "completed"
+    # one the owner abandoned (a dropped watch) stays Abandoned
+    gave_up = series(app, ["2015-01-01", "2016-01-01"])
+    assert c.call("POST", "api/items/" + gave_up + "/status", {"status": "dropped", "date": "2023"})[0] == 200
+    s, d = c.call("POST", "api/items/" + gave_up + "/readings", {"state": "completed", "season": 2, "ended": "2023-02"})
+    assert s == 200 and d["status"] == "dropped"
+    # Watched set by hand stays (a watch of the whole series, today)
+    s, d = c.call("POST", "api/items/" + pid + "/status", {"status": "completed"})
+    assert s == 200 and d["status"] == "completed"
+    undated = series(app, [None, None])
+    lib = c.call("GET", "api/library")[1]["items"]
+    assert next(i for i in lib if i["id"] == undated)["seasonsAired"] is None      # not known: the page counts seasons
+    assert all(i["seasonsAired"] is None for i in lib if i["kind"] == "book")
+
+
+class NoStore:
+    def fetch(self, url):
+        from medialib.covers import CoverError
+        raise CoverError("no network in tests")
+
+
+def test_the_watch_import_follows_the_season_rule(cfg, app, tmp_path):
+    from medialib.importer import watch
+    title, tmdb_id = uniq("Made-up drama"), 990_000 + uuid.uuid4().int % 9999
+    details = {"id": tmdb_id, "name": title, "original_name": title, "original_language": "en",
+               "first_air_date": "2011-01-01", "number_of_seasons": 3, "number_of_episodes": 30, "genres": [],
+               "poster_path": None, "external_ids": {}, "seasons": [
+                   {"season_number": n, "name": "Season {}".format(n), "episode_count": 10, "air_date": "201{}-01-01".format(n)}
+                   for n in (1, 2, 3)]}
+    path = tmp_path / "watch.json"
+    path.write_text(json.dumps({"format": "medialib-watch", "version": 1, "items": [
+        {"kind": "series", "tmdb": details, "status": "completed",
+         "watches": [{"season": 1, "state": "completed", "ended": "2023-06-20", "episodes": 10, "source": "owner"}]}]}))
+
+    def run():
+        return watch.run(cfg, str(path), apply=True, out_dir=str(tmp_path), log=lambda *_: None, conn=app, store=NoStore())
+    assert not run()["failed"]
+    item = app.execute("SELECT id FROM catalog.media_item WHERE title = %s", (title,)).fetchone()["id"]
+    assert app.execute("SELECT status FROM library.entry WHERE item_id = %s", (item,)).fetchone()["status"] == "dropped"
+    again = run()
+    assert not again["results"][0]["changes"]
+
+
+def test_series_status_command_lists_then_changes(cfg, app, capsys):
+    """The rows saved before the rule: a dry run lists them, --apply changes them through the audited write path."""
+    from medialib import __main__ as cli, seasons
+    with tx(app, source="tmdb"):
+        item = app.execute("INSERT INTO catalog.media_item (kind, title) VALUES ('series', %s) RETURNING id",
+                           (uniq("Made-up saga"),)).fetchone()["id"]
+        app.execute("INSERT INTO catalog.series (item_id) VALUES (%s)", (item,))
+        for n, d in ((1, "2015-01-01"), (2, "2016-01-01"), (3, "2030-01-01")):
+            screen.season_row(app, item, {"number": n, "air_date": d})
+        db.set_source(app, "owner")
+        add_entry(app, item, "completed")
+        app.execute("INSERT INTO library.consumption (item_id, season_id, state, ended_on, ended_precision, source)"
+                    " VALUES (%s, %s, 'completed', '2023-01-01', 'day', 'owner')", (item, screen.season_id(app, item, 1)))
+    pid = pid_of(app, item)
+    assert cli.main(["--db", cfg.db_name, "series-status"]) == 0
+    out = capsys.readouterr().out
+    line = next(x for x in out.splitlines() if pid in x)
+    assert line.startswith("would change") and "Watched -> Abandoned" in line and "season 2 " in line
+    assert "dry run" in out
+    assert app.execute("SELECT status FROM library.entry WHERE item_id = %s", (item,)).fetchone()["status"] == "completed"
+    lines = []
+    assert seasons.fix(app, apply=True, log=lines.append) >= 1
+    assert any(pid in x and x.startswith("changed") for x in lines)
+    e = app.execute("SELECT status, provenance FROM library.entry WHERE item_id = %s", (item,)).fetchone()
+    assert e["status"] == "dropped" and e["provenance"]["status"]["src"] == "owner"
+    a = app.execute("SELECT client, reason FROM audit.change WHERE table_name = 'library.entry' AND row_key = %s::jsonb"
+                    " ORDER BY id DESC LIMIT 1", (json.dumps({"item_id": item}),)).fetchone()
+    assert a["client"] == "series-status" and "D93" in a["reason"]
+    lines = []
+    seasons.fix(app, log=lines.append)
+    assert not any(pid in x for x in lines)
+
+
+def test_only_a_series_is_abandoned_with_a_finished_watch_alone(app):
+    """The commit-time check (0036): Abandoned needs a dropped reading, or, for a series, a finished watch."""
+    import psycopg
+    pid = series(app, ["2015-01-01"])
+    item = item_of(app, pid)
+    with tx(app):
+        app.execute("INSERT INTO library.consumption (item_id, state, ended_on, ended_precision, source)"
+                    " VALUES (%s, 'completed', '2020-01-01', 'day', 'owner')", (item,))
+        app.execute("UPDATE library.entry SET status = 'dropped' WHERE item_id = %s", (item,))
+    b = item_of(app, book(app))
+    with pytest.raises(psycopg.errors.IntegrityConstraintViolation):
+        with tx(app):
+            app.execute("INSERT INTO library.consumption (item_id, state, ended_on, ended_precision, source)"
+                        " VALUES (%s, 'completed', '2020-01-01', 'day', 'owner')", (b,))
+            app.execute("UPDATE library.entry SET status = 'dropped' WHERE item_id = %s", (b,))
+    unwatched = item_of(app, series(app, ["2015-01-01"]))
+    with pytest.raises(psycopg.errors.IntegrityConstraintViolation):
+        with tx(app):
+            app.execute("UPDATE library.entry SET status = 'dropped' WHERE item_id = %s", (unwatched,))

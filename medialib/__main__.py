@@ -9,6 +9,7 @@
     python -m medialib joplin-lists (--notes FILE|- | --tar FILE|- | --dir DIR | --client-error FILE|-) [--apply] [--offline]
     python -m medialib adopt-files SNAPSHOT_DIR [--apply]
     python -m medialib categorize [--apply] [--offline] [--out DIR]
+    python -m medialib series-status [--apply]   # series Watched / Abandoned by their seasons (D93)
     python -m medialib purge-trash [--days 30] [--apply]
     python -m medialib test-data [--remove]
     python -m medialib titles [--apply]          # movies' and series' titles in other languages, from TMDB
@@ -63,6 +64,9 @@ def main(argv=None):
     c.add_argument("--apply", action="store_true")
     c.add_argument("--offline", action="store_true", help="your labels only; no Google Books / Open Library subjects")
     c.add_argument("--out", default="out", help="report directory")
+    ss = sub.add_parser("series-status", help="series Watched or Abandoned by their season watches (D93):"
+                                              " list the ones that change (dry run unless --apply)")
+    ss.add_argument("--apply", action="store_true", help="write (default: list what would change)")
     t = sub.add_parser("purge-trash", help="delete for good what is in the trash for longer than --days (dry run unless --apply)")
     t.add_argument("--days", type=int, default=30)
     t.add_argument("--apply", action="store_true")
@@ -132,6 +136,10 @@ def main(argv=None):
             subjects = categories.subjects_online(service.make(cfg.media_dir))
         with db.connect(cfg, db.ROLE_APP) as conn:
             categories.run(conn, subjects, apply=a.apply, out_dir=a.out)
+    elif a.cmd == "series-status":
+        from . import db, seasons
+        with db.connect(cfg, db.ROLE_APP) as conn:
+            seasons.fix(conn, apply=a.apply)
     elif a.cmd == "purge-trash":
         from . import db
         from .web import writes

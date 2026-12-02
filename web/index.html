@@ -1288,8 +1288,8 @@ function shelfItems() {
     : list.filter(i => !hiddenItem(i));                                          // a collection: all but Archive / Test
 }
 const visibleItems = () => shelfItems().filter(i => fMatch(i));
-// series with a season not watched yet: more seasons than watched or abandoned ones
-const seasonsLeft = i => !!i.seasonWatches && i.seasons > i.seasonWatches.done + (i.seasonWatches.dropped || 0);
+// series with a season not watched yet: more seasons aired (D93; all, when no air date is known) than watched or abandoned ones
+const seasonsLeft = i => !!i.seasonWatches && (i.seasonsAired ?? i.seasons) > i.seasonWatches.done + (i.seasonWatches.dropped || 0);
 const statusQ = i => (st.filter === "all" || (st.filter === "seasonsleft" ? seasonsLeft(i) : i.status === st.filter)) && (!st.q.trim() || fold(allTitles(i) + " " + i.authors + " " + i.genres.join(" ") + " " + (i.coll?.name || "")).includes(fold(st.q.trim())));
 const filtered = list => list.filter(statusQ);
 function sorted(list, prefs) {
