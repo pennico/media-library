@@ -365,6 +365,28 @@ def test_an_undone_reading_delete_puts_back_abandoned_or_read(c, app):
     assert s == 200 and d["status"] == "dropped"
 
 
+def test_a_drag_with_a_member_in_the_trash(c, app):
+    """The page counts the members it shows; one in the trash keeps its place, and the drag's Undo goes through."""
+    a, x, b, d = book(app), book(app), book(app), book(app)
+    sid = c.call("POST", "api/shelves", {"name": uniq("Made-up collection")})[1]["id"]
+    assert c.call("POST", "api/shelves/" + sid + "/items", {"add": [a, x, b, d]})[0] == 200
+    assert c.call("POST", "api/items/" + x + "/trash")[0] == 200
+    before = c.call("POST", "api/shelves/" + sid + "/items", {})[1]["items"]
+    assert before == [a, b, d]
+    s, r = c.call("POST", "api/shelves/" + sid + "/move", {"item": a, "to": 2})            # a dragged before d
+    assert s == 200 and r["items"] == [b, a, d]
+    shown = next(s_ for s_ in c.call("GET", "api/library")[1]["shelves"] if s_["id"] == sid)["items"]
+    assert shown == [b, a, d]
+    s, r = c.call("POST", "api/shelves/" + sid + "/move", {"item": d, "to": 1})
+    assert s == 200 and r["items"] == [d, b, a]
+    s, r = c.call("POST", "api/shelves/" + sid + "/order", {"items": before, "expect": [d, b, a]})
+    assert s == 200 and r["items"] == before
+    s, r = c.call("POST", "api/shelves/" + sid + "/move", {"item": d, "to": 1})
+    assert s == 200 and r["items"] == [d, a, b]
+    assert c.call("POST", "api/items/" + x + "/restore")[0] == 200
+    assert c.call("POST", "api/shelves/" + sid + "/items", {})[1]["items"] == [d, a, b, x]    # its place kept
+
+
 # ------------------------------------------------------------------ Undo refused when changed since
 
 def test_an_undo_is_refused_when_what_it_puts_back_changed(c, app):

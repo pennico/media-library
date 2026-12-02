@@ -711,7 +711,8 @@ def order_shelf(conn, login, sid, body):
 
 
 def move(conn, login, sid, body):
-    """Drag reorder: {item, to} with `to` the new 1-based position."""
+    """Drag reorder: {item, to} with `to` the new 1-based position among the members the console shows. Members in
+    the trash keep their places; the shown ones move around them. -> the collection's items after it, in order."""
     try:
         to = int(body.get("to"))
     except (TypeError, ValueError):
@@ -719,23 +720,23 @@ def move(conn, login, sid, body):
     with tx(conn, login):
         s = shelf_row(conn, sid)
         ids = ids_for(conn, body.get("item"))
-        cur = conn.execute("SELECT position FROM library.shelf_item WHERE shelf_id = %s AND item_id = %s",
-                           (s["id"], ids["id"])).fetchone()
-        if not cur:
+        rows = conn.execute("""SELECT si.item_id, si.position, i.deleted_at IS NULL AND e.deleted_at IS NULL AS live
+                                 FROM library.shelf_item si
+                                 JOIN catalog.media_item i ON i.id = si.item_id
+                                 LEFT JOIN library.entry e ON e.item_id = si.item_id
+                                WHERE si.shelf_id = %s ORDER BY si.position""", (s["id"],)).fetchall()
+        live = [r["item_id"] for r in rows if r["live"]]
+        if ids["id"] not in live:
             raise LookupError("that item is not in this collection")
-        n = conn.execute("SELECT count(*) AS n FROM library.shelf_item WHERE shelf_id = %s", (s["id"],)).fetchone()["n"]
-        to = max(1, min(n, to))
-        frm = cur["position"]
-        if to == frm:
-            return
-        if to < frm:
-            conn.execute("UPDATE library.shelf_item SET position = position + 1 WHERE shelf_id = %s"
-                         " AND position >= %s AND position < %s", (s["id"], to, frm))
-        else:
-            conn.execute("UPDATE library.shelf_item SET position = position - 1 WHERE shelf_id = %s"
-                         " AND position > %s AND position <= %s", (s["id"], frm, to))
-        conn.execute("UPDATE library.shelf_item SET position = %s WHERE shelf_id = %s AND item_id = %s",
-                     (to, s["id"], ids["id"]))
+        live.remove(ids["id"])
+        live.insert(max(1, min(len(live) + 1, to)) - 1, ids["id"])
+        slots = iter(live)
+        for r in rows:                                     # positions are unique again at commit (deferred)
+            item = next(slots) if r["live"] else r["item_id"]
+            if item != r["item_id"]:
+                conn.execute("UPDATE library.shelf_item SET position = %s WHERE shelf_id = %s AND item_id = %s",
+                             (r["position"], s["id"], item))
+        return shelf_members(conn, s["id"])
 
 
 # ---------------------------------------------------------- add by hand

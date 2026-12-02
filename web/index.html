@@ -3857,8 +3857,10 @@ function enableDrag(grid) {
       if (!steps.length) return;
       const before = [...shelf.items], sid = shelf.id, ukey = "undo:drag:" + sid + ":" + (++COLL.seq);
       shelf.items = order; LIBREV++; renderDatabase();
-      try { for (const [m, to] of steps) await api.move(shelf.id, m, to); } catch (er) { toast(er.message, true); LIB = await api.library(); renderDatabase(); return; }
-      toast("Moved", false, {label: "Undo", run: () => act(async () => { const r = await api.orderShelf(sid, before, order), s = LIB.shelves.find(x => x.id === sid);
+      let after = order;     // the server's answer: the order the Undo expects to find
+      try { for (const [m, to] of steps) after = (await api.move(shelf.id, m, to)).items || after; } catch (er) { toast(er.message, true); LIB = await api.library(); renderDatabase(); return; }
+      if (after.join() !== order.join()) { shelf.items = after; LIBREV++; renderDatabase(); }
+      toast("Moved", false, {label: "Undo", run: () => act(async () => { const r = await api.orderShelf(sid, before, after), s = LIB.shelves.find(x => x.id === sid);
         if (s) s.items = r.items; LIBREV++; renderDatabase(); toast("Undone"); }, null, ukey)});
     };
     const cleanup = () => {

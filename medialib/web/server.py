@@ -1017,7 +1017,7 @@ def make_handler(app):
                     elif sub == "/order" and method == "POST":
                         return self.send(200, {"ok": True, "items": writes.order_shelf(conn, login, sid, req)})
                     elif sub == "/move" and method == "POST":
-                        writes.move(conn, login, sid, req)
+                        return self.send(200, {"ok": True, "items": writes.move(conn, login, sid, req)})
                     else:
                         return self.error(405, "Method not allowed.")
                     return self.send(200, {"ok": True})
