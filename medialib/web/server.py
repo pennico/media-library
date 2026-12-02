@@ -1,7 +1,8 @@
 """The console's web side: page, JSON API, covers.
 
 Standard-library HTTP server (like agent-console) behind Tailscale Serve.
-Reads are open to the tailnet; every write needs, as in agent-console:
+Reads are open to the tailnet, except book files and the reader page (the
+owner's Tailscale login, no unlock); every write needs, as in agent-console:
   - the owner's Tailscale login (Tailscale-User-Login == OWNER_LOGIN),
   - a live unlock session (password or passkey, 30 minutes; cookie
     HttpOnly, SameSite=Strict, Secure + __Host- prefix behind https),
@@ -345,6 +346,8 @@ def make_handler(app):
                 if path in ("/", "/index.html"):
                     return self.static("index.html", "text/html; charset=utf-8")
                 if path == "/read":
+                    if not app.auth.is_owner(self.login()):          # book files: the owner's devices only
+                        return self.error(403, "Only the owner's Tailscale login can read books here.")
                     return self.static("reader.html", "text/html; charset=utf-8", csp=READER_CSP)
                 if path in ICONS:
                     return self.static(ICONS[path][0], ICONS[path][1], cache="public, max-age=86400")
@@ -390,6 +393,8 @@ def make_handler(app):
                                                    kosync=app.auth.origin.rstrip("/") + "/kosync"))
                 m = re.fullmatch(r"/api/files/" + UUID, path)
                 if m:
+                    if not app.auth.is_owner(self.login()):          # reading apps download through /opds/files
+                        return self.error(403, "Only the owner's Tailscale login can download books here.")
                     return self.download(m.group(1))
                 m = SHA_RE.match(path)
                 if m:

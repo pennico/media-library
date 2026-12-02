@@ -312,7 +312,7 @@ def test_epub_upload_and_download(site):
     assert s == 200, d
     f = [x for x in d["files"] if x["storage"] == "store"][0]
     assert f["kosync"] and f["download"]
-    with c.opener.open(site["base"] + f["download"]) as r:
+    with c.opener.open(urllib.request.Request(site["base"] + f["download"], headers={"Tailscale-User-Login": OWNER})) as r:
         assert r.read() == data and "attachment" in r.headers["Content-Disposition"]
     s, e = raw_post(site, c, "api/items/" + site["item"] + "/file", data, "application/epub+zip")
     assert s == 400 and "already in the library" in e["error"]

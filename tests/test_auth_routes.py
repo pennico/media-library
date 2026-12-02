@@ -118,6 +118,24 @@ def later(monkeypatch, seconds):
     monkeypatch.setattr(auth_mod.time, "time", lambda: real() + seconds)
 
 
+# ------------------------------------------------------- book files and the reader
+
+def test_book_files_and_the_reader_need_the_owners_login(site):
+    f = "api/files/" + site["file"]
+    for login in (None, "someone@else.test"):
+        assert call(site, "GET", f, login=login)[0] == 403
+        assert call(site, "HEAD", f, login=login)[0] == 403
+        assert call(site, "GET", "read?file=" + site["file"], login=login)[0] == 403
+        assert call(site, "GET", "api/library", login=login)[0] == 200              # the catalog stays open (D20)
+    s, data, h = call(site, "GET", f)                                               # no unlock needed
+    assert s == 200 and data[:2] == b"PK" and "attachment" in h["Content-Disposition"]
+    s, page, _ = call(site, "GET", "read?file=" + site["file"])
+    assert s == 200 and b"reader.js" in page
+    basic = "Basic " + base64.b64encode("{}:{}".format(USER, READER_PW).encode()).decode()
+    s, data, _ = call(site, "GET", "opds/files/" + site["file"], console=False, Authorization=basic)
+    assert s == 200 and data[:2] == b"PK"                                           # reading apps: through OPDS
+
+
 # ------------------------------------------------------- unlock, renew, lock, session
 
 def test_session_route(fresh):
