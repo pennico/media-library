@@ -19,6 +19,7 @@ import base64
 import glob
 import gzip
 import hashlib
+import ipaddress
 import json
 import os
 import re
@@ -147,8 +148,10 @@ class Server(ThreadingHTTPServer):
 
 class App:
     def __init__(self, cfg, owner_login, origin, password_file, passkeys_file, state_dir, cookie_secure=True,
-                 reader_user="", reader_password_file=None, find_url="", find_label=""):
+                 reader_user="", reader_password_file=None, find_url="", find_label="", trusted_peers=""):
         self.cfg = cfg
+        # the peers whose Tailscale-User-Login header counts (MEDIALIB_TRUSTED_PEERS); None: every peer
+        self.trusted_peers = parse_peers(trusted_peers)
         kw = {"autocommit": True, "row_factory": dict_row}
         self.pool = ConnectionPool(cfg.dsn(db.ROLE_APP), min_size=1, max_size=4, kwargs=kw, open=True,
                                    name="app")
@@ -345,6 +348,11 @@ def make_handler(app):
             return self.send(code, {"error": msg})
 
         def login(self):
+            # Tailscale Serve sets this header. Only the peers in MEDIALIB_TRUSTED_PEERS may send it, when that is
+            # set; unset, every peer that reaches the port is trusted (the address must then be reachable only
+            # through Tailscale Serve).
+            if app.trusted_peers is not None and not peer_trusted(self.client_address[0], app.trusted_peers):
+                return ""
             return self.headers.get("Tailscale-User-Login", "")
 
         def token(self):
@@ -1125,7 +1133,8 @@ def health(app):
         dump = _newest(os.path.join(bdir, "dumps", "medialib-*.dump"))
         age = _age_h(dump) if dump else None
         add("logical dump < 7 h", age is not None and age < 7, "{:.1f} h ago".format(age) if age is not None else "none yet")
-        base = _newest(os.path.join(bdir, "base", "*", "backup_manifest"))
+        # only finished base backups count: a folder named like 20261125-105650; a failed run's <ts>.tmp does not
+        base = _newest(os.path.join(bdir, "base", "[0-9]" * 8 + "-" + "[0-9]" * 6, "backup_manifest"))
         age = _age_h(base) if base else None
         add("base backup < 26 h", age is not None and age < 26, "{:.1f} h ago".format(age) if age is not None else "none yet")
         try:
@@ -1180,6 +1189,30 @@ def keep_audit_head(app, conn, kept, chain_ok):
     return ok, detail
 
 
+def parse_peers(text):
+    """MEDIALIB_TRUSTED_PEERS: IP addresses or networks, comma-separated (e.g. "192.0.2.1, 198.51.100.0/24").
+    Empty: None, every peer is trusted. A wrong entry stops the start, so a typo never opens or closes the door
+    without notice."""
+    parts = [p.strip() for p in (text or "").split(",") if p.strip()]
+    if not parts:
+        return None
+    try:
+        return [ipaddress.ip_network(p, strict=False) for p in parts]
+    except ValueError as e:
+        raise ValueError("MEDIALIB_TRUSTED_PEERS: {}".format(e)) from None
+
+
+def peer_trusted(address, networks):
+    """Is this peer address (an IPv4 address may come as ::ffff:a.b.c.d) in one of the networks?"""
+    try:
+        ip = ipaddress.ip_address(address.split("%", 1)[0])
+    except ValueError:
+        return False
+    if ip.version == 6 and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped
+    return any(ip in n for n in networks)
+
+
 # The app's top folder (/app in the image, the archive root of a deploy), beside medialib/ and web/.
 REVISION_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "REVISION")
 
@@ -1221,4 +1254,5 @@ def from_env(cfg):
                 cookie_secure=env.get("MEDIALIB_COOKIE_SECURE", "1") != "0",
                 reader_user=env.get("MEDIALIB_READER_USER", ""),
                 reader_password_file=env.get("MEDIALIB_READER_PASSWORD_FILE", "/run/secrets/reader.pw"),
-                find_url=env.get("MEDIALIB_FIND_URL", ""), find_label=env.get("MEDIALIB_FIND_LABEL", ""))
+                find_url=env.get("MEDIALIB_FIND_URL", ""), find_label=env.get("MEDIALIB_FIND_LABEL", ""),
+                trusted_peers=env.get("MEDIALIB_TRUSTED_PEERS", ""))
