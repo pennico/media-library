@@ -859,7 +859,9 @@ def attach_file(conn, login, pid, tmp_path, sha, media_dir):
         raise BadRequest("only books take ebook files")
     dup = conn.execute("""SELECT i.title FROM catalog.edition_file f JOIN catalog.edition e ON e.id = f.edition_id
                            JOIN catalog.media_item i ON i.id = e.work_id
-                          WHERE f.sha256 = %s AND f.deleted_at IS NULL""", (sha,)).fetchone()
+                          WHERE f.sha256 = %s AND f.deleted_at IS NULL
+                            AND NOT (f.storage = 'cwa' AND f.edition_id = %s)""",   # the copy CWA had: this replaces it
+                       (sha, ids["edition_id"])).fetchone()
     if dup:
         raise BadRequest("this file is already in the library (\"{}\")".format(dup["title"]))
     rel = "files/{}/{}.epub".format(sha[:2], sha)
@@ -870,10 +872,10 @@ def attach_file(conn, login, pid, tmp_path, sha, media_dir):
         os.chmod(dest, 0o640)
     md5 = files.kosync_partial_md5(dest)
     with tx(conn, login):
+        retire_cwa_files(conn, ids["edition_id"])        # first: a CWA row of this very file holds the same (unique) checksums
         conn.execute("INSERT INTO catalog.edition_file (edition_id, format, storage, rel_path, size_bytes, sha256, kosync_md5, added_at)"
                      " VALUES (%s, 'epub', 'store', %s, %s, %s, %s, now())",
                      (ids["edition_id"], rel, os.path.getsize(dest), sha, md5))
-        retire_cwa_files(conn, ids["edition_id"])
 
 
 def retire_cwa_files(conn, edition_id):

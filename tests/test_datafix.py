@@ -237,13 +237,14 @@ def test_plan_adds_a_replaced_yamtrack_edition_only_without_a_cwa_one(tmp_path, 
 
 # ---------------------------------------------------- CWA rows, leftovers
 
-def cwa_book(conn, locked=False):
-    """A book imported with a CWA file row (and its KOReader id), as the import leaves it."""
+def cwa_book(conn, locked=False, path=None):
+    """A book imported with a CWA file row (and its KOReader id), as the import leaves it; with `path`, the row
+    describes that file (its checksums), else a made-up one."""
     with tx(conn, source="cwa", client="importer"):
         item, ed = new_book(conn, uniq("Made-up atlas"))
         add_entry(conn, item)
-        sha = uuid.uuid4().hex * 2
-        md5 = uuid.uuid4().hex
+        sha = files.sha256_file(path) if path else uuid.uuid4().hex * 2
+        md5 = files.kosync_partial_md5(str(path)) if path else uuid.uuid4().hex
         fid = conn.execute("INSERT INTO catalog.edition_file (edition_id, format, storage, rel_path, size_bytes, sha256,"
                            " kosync_md5) VALUES (%s, 'epub', 'cwa', %s, 10, %s, %s) RETURNING id",
                            (ed, "Someone/Book ({})/book.epub".format(sha[:6]), sha, md5)).fetchone()["id"]
@@ -274,6 +275,24 @@ def test_an_uploaded_file_retires_the_cwa_row_and_keeps_its_reading_position(app
     assert [f["storage"] for f in live_files] == ["store"]
     assert [f["storage"] for f in queries.detail(app, pid)["files"]] == ["store"]
     assert kosync.book_for(app, md5)["item_id"] == item               # the CWA copy's position still finds the book
+
+
+def test_uploading_the_very_file_cwa_had_stores_it_and_retires_the_cwa_row(app, tmp_path):
+    from medialib.feeds import kosync
+    path = epub(tmp_path)
+    copy = tmp_path / "copy.epub"
+    copy.write_bytes(path.read_bytes())
+    item, ed, pid, fid, md5 = cwa_book(app, locked=True, path=path)
+    sha = files.sha256_file(path)
+    writes.attach_file(app, OWNER, pid, str(path), sha, str(tmp_path))
+    live = app.execute("SELECT storage, sha256 FROM catalog.edition_file WHERE edition_id = %s AND deleted_at IS NULL",
+                       (ed,)).fetchall()
+    assert [(f["storage"], f["sha256"]) for f in live] == [("store", sha)]
+    assert app.execute("SELECT deleted_at IS NOT NULL AS gone FROM catalog.edition_file WHERE id = %s", (fid,)).fetchone()["gone"]
+    assert kosync.book_for(app, md5)["item_id"] == item
+    _, _, other, _, _ = cwa_book(app)                                  # the same file on another book is still refused
+    with pytest.raises(writes.BadRequest, match="already in the library"):
+        writes.attach_file(app, OWNER, other, str(copy), sha, str(tmp_path))
 
 
 def test_adopt_files_sets_aside_cwa_rows_an_upload_replaced(cfg, app, tmp_path):
