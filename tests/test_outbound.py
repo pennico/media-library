@@ -5,6 +5,7 @@ import http.server
 import io
 import json
 import os
+import socket
 import threading
 import time
 
@@ -189,6 +190,58 @@ def test_a_slow_host_does_not_hold_up_another(tmp_path, servers, local_hosts):
         go.set()
         t.join(10)
     assert got["slow"] == {"slow": True}
+
+
+def trickle(first, rest, every):
+    """A bare socket server: `first`, then one piece of `rest` every `every` seconds. Each socket read is quick,
+    the status line and headers are not."""
+    s = socket.create_server(("127.0.0.1", 0))
+
+    def run():
+        c, _ = s.accept()
+        with c:
+            c.recv(4096)
+            try:
+                c.sendall(first)
+                for piece in rest:
+                    time.sleep(every)
+                    c.sendall(piece)
+            except OSError:
+                pass
+    threading.Thread(target=run, daemon=True).start()
+    return s, "http://127.0.0.1:{}/".format(s.getsockname()[1])
+
+
+@pytest.mark.parametrize("first, rest", [
+    (b"HTTP/1.1 200 OK\r\n", [b"X-Slow: 1\r\n"] * 8 + [b"Content-Length: 2\r\n\r\nok"]),       # header by header
+    (b"", [bytes([c]) for c in b"HTTP/1.1 200 OK\r\n"] + [b"Content-Length: 2\r\n\r\nok"]),   # the status line
+])
+def test_the_deadline_covers_the_status_line_and_headers(local_hosts, first, rest):
+    s, url = trickle(first, rest, every=0.5)
+    t = time.monotonic()
+    try:
+        with pytest.raises(TimeoutError):
+            outbound.get(url, {}, deadline=2, timeout=3)
+        assert time.monotonic() - t < 3
+    finally:
+        s.close()
+
+
+def test_the_deadline_covers_a_chain_of_redirects(servers, local_hosts):
+    def hop(to):
+        def h(req):
+            time.sleep(0.8)                 # each hop well within the socket timeout, the chain is not
+            redirect(to)(req)
+        return h
+    routes = {"/end": answer(b"ok", "text/plain")}
+    s, base = servers(routes)
+    for i in range(5):
+        routes["/{}".format(i)] = hop(base + ("/{}".format(i + 1) if i < 4 else "/end"))
+    t = time.monotonic()
+    with pytest.raises(TimeoutError):
+        outbound.get(base + "/0", {}, deadline=2, timeout=3)
+    assert time.monotonic() - t < 3
+    assert "/end" not in s.seen and len(s.seen) <= 3
 
 
 # ------------------------------------------------------- the fetch index

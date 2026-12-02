@@ -59,8 +59,10 @@ class FillError(ValueError):
 
 
 def http_fetcher(cache_dir, pause=0.4, timeout=10):
-    """fetch(url) -> parsed JSON or None; answers cached on disk. https only, FETCH_DEADLINE seconds for the
-    whole request (outbound.py); requests to one host are spaced by `pause`, other hosts don't wait for it."""
+    """fetch(url) -> parsed JSON or None; answers cached on disk. https only; FETCH_DEADLINE seconds from asking
+    to the last byte, the wait for the host's turn included (outbound.py holds it over connect, TLS, headers,
+    every redirect hop and the body, not over the name lookup); requests to one host are spaced by `pause`,
+    other hosts don't wait for it."""
     locks, guard = {}, threading.Lock()
 
     def fetch(url):
