@@ -71,6 +71,88 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   made-up library (`tools/uicheck/run.py --made-up`, `--smoke` for a CI
   subset; `madeup.py --create` keeps one), and `--perf` fails when a click
   misses its time budget.
+- **A source that hangs no longer takes the console down**: adding or filling
+  a book, film or series no longer holds one of the server's four database
+  connections while it waits on Apple Books, Open Library, Google Books or
+  TMDB; Look up and TMDB search take none. A lookup names the sources that
+  didn't answer ("Open Library didn't answer…") instead of "No confident
+  match", Search is off while a search runs, and `/healthz` answers within
+  2 s, saying `"busy"` when every connection is in use (D94).
+- **Security: outbound fetches** are https only. Covers come only from the
+  providers' image hosts (and Open Library's storage at archive.org), every
+  redirect is checked before it is followed, and every download and lookup
+  has an overall deadline; lookups to one source no longer wait for another.
+  The covers' fetch index survives two writers at once (D92).
+- **Security: upload limits**: covers above 40 MP, or that would take too much
+  memory to decode, are refused; covers above 12 MP are stored at half size;
+  thumbnails never decode an oversized cover, and a bad cover no longer stops
+  the start-up warm-up. EPUB uploads read at most 65 bytes of `mimetype` and
+  refuse zips with more than 20,000 entries or 2 GB unpacked, checked before
+  the zip's directory is read. Temporary upload files cut off by a restart are
+  cleared after 2 hours (D92).
+- **Security: book files and the reader** (`/api/files/<id>`, `/read`) need
+  the owner's Tailscale login; the catalog stays open to the tailnet and
+  reading apps keep downloading through OPDS. **Lock ends the whole unlock**:
+  renewed and earlier copies of the cookie are refused too, also after a
+  restart and in every console on the same state folder. The console's
+  content policy allows its own inline scripts by hash, not
+  `'unsafe-inline'`. `/kosync/users/create` takes only JSON, and only a try
+  with the reading-app user name counts towards its lockout (D92).
+- **The password lockout** says how many minutes are left, mentions Touch ID /
+  Face ID only when a passkey is set up, and from the third wrong password
+  says how many tries are left.
+- **Dates**: a reading's or watch's start and finish, and a status change's
+  date, can no longer be after today (one day to spare); a season watch can
+  no longer count more episodes than the season has (D93).
+- **A date read wins** on the server too: Edit mode and Edit all save a row
+  with a Read date as Read with one finished reading on that date; Abandoned
+  stays Abandoned (D93).
+- **Series are Watched or Abandoned by their seasons**: Abandoned when a
+  season that had aired by the last watch was skipped, Watched when only
+  newer seasons are left. `medialib series-status [--apply]` brings older rows
+  in line (dry run first); the "Seasons left" chip counts aired seasons
+  (D93, migration 0036).
+- **Undo for Delete section and for deleting a reading or watch** keeps the
+  section's id and place and the reading's history (new restore routes). An
+  Undo of something another device changed since is refused with "Changed
+  elsewhere, not undone", and Undo writes show "(undo)" in History (D93).
+- **Health**: WAL archiving fails when `archive_mode` is off, when the last
+  attempt failed, or when nothing was archived for over 2 hours. A new check,
+  "audit chain head kept", fails when rows were taken off the end of the
+  audit chain, it was emptied, or its newest row was rewritten;
+  `medialib audit-head [--check FILE]` prints or checks the head for the
+  backups. `/healthz` and `/api/health` say the revision the server runs
+  (`MEDIALIB_REVISION`, or a `REVISION` file at the app's root), and the Sync
+  page's "late" hours come from the server (D94).
+- **Database rights** (migrations 0033-0035): the app can no longer back-date
+  audit history or rename places to watch; titles in other languages and
+  Readest document links follow the owner rule and item locks in the
+  database too (D94).
+- **Data checks and corrections as commands** (D95): `medialib check` lists,
+  ids only, watches dated before the season, film or series aired, primary
+  editions whose ISBN group is not their language, and editions with several
+  ISBNs. `medialib undated-watches` and `medialib extra-editions` (dry run
+  unless `--apply`; `--ids` to do exactly what a dry run listed) set aside an
+  undated watch beside a dated one, and delete second editions the Yamtrack
+  import made beside a CWA edition, as the owner's audited changes.
+- **Imports**: one viewing counts once (a dated watch replaces an undated one
+  another source imported); the Yamtrack import no longer adds a second
+  edition beside a CWA one; a season watch dated before the season aired is
+  named in the report (D95).
+- **Leftovers go too**: uploading a book's file retires its imported CWA file
+  row (`adopt-files` does it for earlier uploads, locked books included);
+  `purge-trash` also deletes places on collections deleted more than 30 days
+  ago and people no one has credited for 30 days (migration 0038). Sync shows
+  review notes whose film or book was deleted for good, and Readest documents
+  with no known file.
+- **Joplin lists: a line written twice** in one note is no longer half taken:
+  neither line is deleted, nothing is added, and the Sync page says "the same
+  line twice: make them differ". The Joplin client deletes a planned line
+  only where the note has it once (rebuild the joplin image).
+- **Tests**: request tests for the provider, unlock, lock, trash and restore
+  routes (recorded answers, made-up books), the upload caps, the reading-app
+  lockout, the read-only statistics role, and migrations tested on data
+  written before them.
 - **Pillow 13.0.0** (was 12.3.0): fixes five critical image-decoding
   vulnerabilities (CVE-2026-96639, CVE-2026-112393, CVE-2026-112398,
   CVE-2026-112403, CVE-2026-112900). Resizing uses `Image.Resampling.LANCZOS`.
