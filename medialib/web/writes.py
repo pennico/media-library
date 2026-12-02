@@ -525,9 +525,9 @@ def restore_reading(conn, login, rid, body):
         if body.get("expect") is not None and not same_time(body["expect"], row["deleted_at"]):
             raise Changed()
         conn.execute("UPDATE library.consumption SET deleted_at = NULL WHERE id = %s", (row["id"],))
-        if row["state"] in ("completed", "dropped"):      # the delete made it To read (same transaction, same time)
-            conn.execute("UPDATE library.entry SET status = %s, status_changed_at = now() WHERE item_id = %s"
-                         " AND status = 'planned' AND status_changed_at = %s", (row["state"], row["item_id"], row["deleted_at"]))
+        if row["state"] in ("completed", "dropped"):      # the status the delete changed (same transaction, same time):
+            conn.execute("UPDATE library.entry SET status = %s, status_changed_at = now() WHERE item_id = %s"   # To read or
+                         " AND status_changed_at = %s", (row["state"], row["item_id"], row["deleted_at"]))     # Abandoned
         sync_status(conn, row["item_id"])
     return row["pid"]
 

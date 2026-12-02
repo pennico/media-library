@@ -344,6 +344,27 @@ def test_a_deleted_reading_comes_back(c, app):
     assert s == 200 and d["status"] == "in_progress" and float(d["readings"][0]["progress"]) == 42
 
 
+def test_an_undone_reading_delete_puts_back_abandoned_or_read(c, app):
+    """The Undo puts back the status the delete changed: Read made Abandoned by it (an abandoned reading left) is Read
+    again, and Abandoned made To read is Abandoned again."""
+    pid = book(app)
+    c.call("POST", "api/items/" + pid + "/readings", {"state": "dropped", "ended": "2019"})
+    s, d = c.call("POST", "api/items/" + pid + "/readings", {"state": "completed", "ended": "2021"})
+    assert s == 200 and d["status"] == "completed"
+    rid = next(x["id"] for x in d["readings"] if x["state"] == "completed")
+    s, r = c.call("DELETE", "api/readings/" + rid)
+    assert s == 200 and detail(c, pid)["status"] == "dropped"
+    s, d = c.call("POST", "api/readings/" + rid + "/restore", {"expect": r["deletedAt"]})
+    assert s == 200 and d["status"] == "completed" and len(d["readings"]) == 2
+    gave_up = book(app)
+    s, d = c.call("POST", "api/items/" + gave_up + "/status", {"status": "dropped", "date": "2022"})
+    rid = d["readings"][0]["id"]
+    s, r = c.call("DELETE", "api/readings/" + rid)
+    assert s == 200 and detail(c, gave_up)["status"] == "planned"
+    s, d = c.call("POST", "api/readings/" + rid + "/restore", {"expect": r["deletedAt"]})
+    assert s == 200 and d["status"] == "dropped"
+
+
 # ------------------------------------------------------------------ Undo refused when changed since
 
 def test_an_undo_is_refused_when_what_it_puts_back_changed(c, app):
