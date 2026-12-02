@@ -154,6 +154,19 @@ const SCENES = [{w: 1280, h: 900, dark: false}, {w: 1280, h: 900, dark: true}, {
       `${tag}: reading form: Cancel left of Save, Delete on a row of its own ${JSON.stringify(rf)}`);
     await p.locator('#rf-cancel').click(); await p.evaluate(() => closeDetail());
 
+    // ---- a reading's Delete, Undone with another book open: the shelf shows it Read again
+    const C = await mk(`Test · Undo C ${sfx}`, 'planned');
+    await p.evaluate(async ([c, q]) => { await api.addReading(c, {state: 'completed', ended: '2020-05-06'}); LIB = await api.library(); st.q = q; render(); }, [C, sfx]);
+    const dot = () => p.evaluate(c => (document.querySelector(`#b-${c} .dot, #r-${c} .dot`)?.className || '').replace('dot', '').trim(), C);
+    await p.evaluate(c => openDetail(c), C); await p.waitForSelector('[data-redit]');
+    await p.locator('[data-redit]').first().click(); await p.waitForSelector('#rf-delete');
+    await clearToasts(); await p.locator('#rf-delete').click();
+    await p.waitForFunction(() => lastToast() === 'Reading deleted', null, {timeout: 20000}); await settle();
+    const gone = await dot();
+    await p.evaluate(b => openDetail(b), B); await p.waitForFunction(b => st.selected === b, B);
+    ok(gone === 'planned' && await undo() && await dot() === 'completed', `${tag}: Undo of a reading's Delete with another book open: the shelf shows it Read again (${gone} -> ${await dot()})`);
+    await p.evaluate(() => { closeDetail(); st.q = ''; renderDatabase(); });
+
     // ---- bulk trash: "2 moved to the trash"; its Undo survives three messages and says "Undone"
     await clearToasts();
     await sel([A, B]); await bar('trash'); await settle();
