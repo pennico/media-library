@@ -43,6 +43,12 @@ SELECT i.id, i.public_id::text AS id_pub, i.kind, i.title, i.sort_title, i.locke
                                   'dropped', count(DISTINCT c.season_id) FILTER (WHERE c.state = 'dropped'))
           FROM library.consumption c WHERE c.item_id = i.id AND c.season_id IS NOT NULL AND c.deleted_at IS NULL
         ) AS season_watches,
+       -- a series' regular seasons aired by today (a season only announced is not left to watch); null when
+       -- no season has an air date (not known: the page counts the seasons)
+       CASE WHEN i.kind = 'series' THEN (SELECT CASE WHEN count(sa.air_date) > 0
+                                                     THEN count(*) FILTER (WHERE sa.air_date <= current_date) END
+          FROM catalog.season sa JOIN catalog.media_item sm ON sm.id = sa.item_id AND sm.deleted_at IS NULL
+         WHERE sa.series_id = i.id AND sa.season_number > 0)::int END AS seasons_aired,
        (SELECT array_agg(t.name::text ORDER BY it.position) FROM library.item_tag it JOIN library.tag t ON t.id = it.tag_id
          WHERE it.item_id = i.id AND t.kind = 'genre' AND t.deleted_at IS NULL) AS genres,
        (SELECT array_agg(it.tag_id ORDER BY it.position) FROM library.item_tag it JOIN library.tag t ON t.id = it.tag_id
@@ -124,7 +130,8 @@ def summary(r):
         "hasReview": r["has_review"], "cover": thumb_url(r["cover_sha"], 320),
         "cats": r["cat_ids"] or [], "hasFile": r["has_file"], "format": r["format"], "medium": r["medium"],
         "reads": r["reads"] or [], "days": r["days"] or [],
-        "runtime": r["runtime_min"], "seasons": r["season_count"], "episodeRuntime": r["episode_runtime_min"],
+        "runtime": r["runtime_min"], "seasons": r["season_count"], "seasonsAired": r["seasons_aired"],
+        "episodeRuntime": r["episode_runtime_min"],
         "seasonWatches": r["season_watches"] if r["season_watches"] and any(r["season_watches"].values()) else None,
         "countries": r["countries"] or [], "tags": r["tags"] or [], "platforms": sorted(r["platforms"] or []),
         "coll": r["coll"], "section": r["section"],
@@ -215,7 +222,7 @@ def history(conn, iid, edition_ids, reading_ids, kind="book", limit=60):
                     changes[k] = [(r["old_row"] or {}).get(k), v]
         out.append({"at": iso(r["occurred_at"] or r["at"]), "what": what, "op": r["op"], "changes": changes,
                     "client": r["client"], "source": r["source"], "imported": r["client"] == "importer",
-                    "external": r["occurred_at"] is not None})
+                    "external": r["occurred_at"] is not None, "reason": r["reason"]})
     return out
 
 
@@ -243,7 +250,7 @@ def group_history(conn, r, kind, names):
         return []
     return [{"at": iso(r["occurred_at"] or r["at"]), "what": word, "op": "U", "changes": changes,
              "client": r["client"], "source": r["source"], "imported": r["client"] == "importer",
-             "external": r["occurred_at"] is not None}]
+             "external": r["occurred_at"] is not None, "reason": r["reason"]}]
 
 
 def detail(conn, pid):

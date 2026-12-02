@@ -724,6 +724,8 @@ def make_handler(app):
         def guarded(self, fn):
             try:
                 return fn()
+            except writes.Changed as e:              # an Undo of something changed since (D93)
+                return self.error(409, str(e))
             except writes.BadRequest as e:
                 return self.error(400, str(e))
             except LookupError as e:
@@ -941,16 +943,19 @@ def make_handler(app):
                 m = re.fullmatch(r"/api/items/" + UUID + r"/(trash|restore|purge)", path)
                 if m and method == "POST":
                     if m.group(2) == "trash":
-                        writes.trash_item(conn, login, m.group(1))
+                        return self.send(200, {"ok": True, "deletedAt": writes.trash_item(conn, login, m.group(1)).isoformat()})
                     elif m.group(2) == "restore":
-                        writes.restore_item(conn, login, m.group(1))
+                        writes.restore_item(conn, login, m.group(1), req.get("expect"))
                     else:
                         writes.purge_now(conn, login, m.group(1), app.cfg.media_dir)
                     return self.send(200, {"ok": True})
                 m = re.fullmatch(r"/api/readings/" + UUID, path)
                 if m and method in ("PATCH", "DELETE"):
-                    writes.edit_reading(conn, login, m.group(1), req, delete=(method == "DELETE"))
-                    return self.send(200, {"ok": True})
+                    at = writes.edit_reading(conn, login, m.group(1), req, delete=(method == "DELETE"))
+                    return self.send(200, dict({"ok": True}, **({"deletedAt": at.isoformat()} if at else {})))
+                m = re.fullmatch(r"/api/readings/" + UUID + r"/restore", path)
+                if m and method == "POST":
+                    return self.send(200, queries.detail(conn, writes.restore_reading(conn, login, m.group(1), req)))
                 if path == "/api/reading-apps/password" and method == "POST":
                     return self.send(200, {"user": app.reader.user, "password": app.reader.password()})
                 m = re.fullmatch(r"/api/kosync/" + DOC + r"/link", path)
@@ -970,7 +975,11 @@ def make_handler(app):
                     if method == "PATCH":
                         writes.edit_section(conn, login, m.group(1), req)
                     else:
-                        writes.delete_section(conn, login, m.group(1))
+                        return self.send(200, dict(writes.delete_section(conn, login, m.group(1)), ok=True))
+                    return self.send(200, {"ok": True})
+                m = re.fullmatch(r"/api/sections/" + UUID + r"/restore", path)
+                if m and method == "POST":
+                    writes.restore_section(conn, login, m.group(1), req)
                     return self.send(200, {"ok": True})
                 if path == "/api/groups" and method == "POST":
                     return self.send(200, writes.create_group(conn, login, req))
