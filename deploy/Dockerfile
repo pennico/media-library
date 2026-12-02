@@ -8,6 +8,8 @@ RUN pip install --no-cache-dir --require-hashes -r /app/requirements.lock
 COPY medialib /app/medialib
 COPY migrations /app/migrations
 COPY web /app/web
+# The revision this build is: deploy/update.sh (or CI) writes it with git describe before the build.
+COPY REVISION /app/REVISION
 USER 1000:1000
 EXPOSE 8099
 HEALTHCHECK --interval=60s --timeout=5s --retries=3 \

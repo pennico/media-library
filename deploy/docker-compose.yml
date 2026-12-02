@@ -87,6 +87,7 @@ services:
       start_interval: 5s
     image: media-library:local
     container_name: medialib-app
+    init: true                           # a small init as PID 1 passes SIGTERM on, so a stop is quick and clean
     user: "${ML_UID}:${ML_GID}"          # the install user: must be able to read CONSOLE_PASSWORD_FILE
     read_only: true
     tmpfs: [/tmp]
@@ -106,6 +107,7 @@ services:
       MEDIALIB_READER_PASSWORD_FILE: /run/secrets/reader.pw
       MEDIALIB_FIND_URL: ${BOOK_FIND_URL:-}              # optional "find this book" link for books without a file ({q} = title + author)
       MEDIALIB_FIND_LABEL: ${BOOK_FIND_LABEL:-}
+      MEDIALIB_TRUSTED_PEERS: ${TRUSTED_PEERS:-}         # optional: the only peers whose Tailscale-User-Login counts
     secrets:
       - source: ml_app_pw
         target: ml_app.pw
@@ -136,6 +138,7 @@ services:
   tools:
     image: media-library:local
     profiles: [tools]
+    init: true
     user: "${ML_UID}:${ML_GID}"
     entrypoint: ["python", "-m", "medialib"]
     environment:
