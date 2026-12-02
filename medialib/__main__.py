@@ -7,10 +7,13 @@
     python -m medialib serve [--host 0.0.0.0] [--port 8099]
     python -m medialib joplin (--dir DIR | --tar FILE|-) [--apply] [--offline]
     python -m medialib joplin-lists (--notes FILE|- | --tar FILE|- | --dir DIR | --client-error FILE|-) [--apply] [--offline]
-    python -m medialib adopt-files SNAPSHOT_DIR [--apply]
+    python -m medialib adopt-files [SNAPSHOT_DIR] [--apply]
     python -m medialib categorize [--apply] [--offline] [--out DIR]
     python -m medialib purge-trash [--days 30] [--apply]
     python -m medialib test-data [--remove]
+    python -m medialib check                     # data lists to look at (ids only); changes nothing
+    python -m medialib undated-watches [--ids N,N] [--apply]   # an undated watch beside a dated one (D95)
+    python -m medialib extra-editions [--ids N,N] [--apply]    # second editions the Yamtrack import made (D95)
     python -m medialib titles [--apply]          # movies' and series' titles in other languages, from TMDB
 """
 import argparse
@@ -68,6 +71,15 @@ def main(argv=None):
     t.add_argument("--apply", action="store_true")
     td = sub.add_parser("test-data", help="made-up books, movies and series in the Test section (or --remove them)")
     td.add_argument("--remove", action="store_true", help="delete every item in the Test section for good")
+    sub.add_parser("check", help="lists of rows to look at, ids only: watches before the air date, ISBN groups"
+                                 " that are not the edition's language, editions with several ISBNs, …")
+    uw = sub.add_parser("undated-watches", help="set aside undated watches beside a dated one from another source"
+                                               " (dry run unless --apply)")
+    ee = sub.add_parser("extra-editions", help="delete the second editions the Yamtrack import made beside a CWA edition"
+                                              " that nothing points at (dry run unless --apply)")
+    for x in (uw, ee):
+        x.add_argument("--ids", help="only these ids (comma-separated), as a dry run listed them")
+        x.add_argument("--apply", action="store_true", help="write (default: list what would change)")
     ti = sub.add_parser("titles", help="English, Italian and Danish titles of the movies and series, from TMDB"
                                        " (dry run unless --apply; needs the TMDB key)")
     ti.add_argument("--apply", action="store_true")
@@ -144,6 +156,19 @@ def main(argv=None):
                 testdata.remove(conn, cfg.media_dir)
             else:
                 testdata.add(conn)
+    elif a.cmd in ("check", "undated-watches", "extra-editions"):
+        from . import datafix, db
+        with db.connect(cfg, db.ROLE_APP) as conn:
+            if a.cmd == "check":
+                datafix.check(conn)
+                return 0
+            fix = datafix.drop_undated_watches if a.cmd == "undated-watches" else datafix.drop_extra_editions
+            try:
+                ids = datafix.parse_ids(a.ids)
+            except ValueError as e:
+                print(e, file=sys.stderr)
+                return 2
+            fix(conn, ids=ids, apply=a.apply)
     elif a.cmd == "titles":
         import os
         from . import db, titles
