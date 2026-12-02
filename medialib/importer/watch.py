@@ -26,7 +26,7 @@ import os
 
 import psycopg
 
-from .. import db, screen, seasons
+from .. import db, screen
 from ..covers import CoverError, CoverStore
 
 FORMAT = "medialib-watch"
@@ -178,19 +178,11 @@ def entry_and_watches(conn, item, it, res):
         # only a status the watches allow (completed needs a completed watch…); never back to planned
         if (status in ("completed", "dropped") and status in states or status == "planned" and not states) \
                 and not (entry["status"] in ("completed", "dropped") and status == "planned"):
-            status = seasons.status(conn, item, status)      # a series: Abandoned when an aired season was skipped (D93)
             if status != entry["status"]:
                 # a status this importer wrote as the owner's (only_imported) is corrected under the same label
                 db.set_source(conn, "owner" if labels.get("status") == "owner" else _status_source(it))
                 conn.execute("UPDATE library.entry SET status = %s, status_changed_at = now() WHERE item_id = %s", (status, item))
                 res["changes"].append("status " + status)
-    if it.get("kind") == "series" and (created or labels.get("status") != "owner" or only_imported(conn, item)):
-        cur = conn.execute("SELECT status FROM library.entry WHERE item_id = %s", (item,)).fetchone()["status"]
-        want = seasons.status(conn, item, cur)          # the watches added to a series already so (D93)
-        if want != cur:
-            db.set_source(conn, "owner" if labels.get("status") == "owner" else _status_source(it))
-            conn.execute("UPDATE library.entry SET status = %s, status_changed_at = now() WHERE item_id = %s", (want, item))
-            res["changes"].append("status " + want)
     db.set_source(conn, "owner")
     cols = {}
     if it.get("rating") is not None and entry["rating"] is None and labels.get("rating") != "owner":

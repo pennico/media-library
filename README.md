@@ -69,8 +69,8 @@ looks like a bookshelf.
   (shared with [agent-console](https://github.com/pennico/agent-console) if
   you use it).
 
-Status: 1.1.0, used daily by its author. Every release is a git tag on
-`main` (`v1.1.0`); [`CHANGELOG.md`](CHANGELOG.md) says what each one changed.
+Status: 1.1.1, used daily by its author. Every release is a git tag on
+`main` (`v1.1.1`); [`CHANGELOG.md`](CHANGELOG.md) says what each one changed.
 
 ## Docs
 
@@ -136,7 +136,6 @@ Commands that change data are dry runs unless `--apply`.
 | `adopt-files [SNAPSHOT_DIR]` | copy the imported CWA ebook files into the store; without a snapshot it only sets aside CWA rows an upload replaced |
 | `categorize`, `titles` | categories for every book; other-language titles from TMDB |
 | `joplin`, `joplin-lists` | the Joplin review notes and To watch / To read lists (run by `ops/`) |
-| `series-status` | series Watched or Abandoned by their season watches |
 | `check` | lists of rows to look at, ids only; changes nothing |
 | `undated-watches [--ids N,N]`, `extra-editions [--ids N,N]` | approved data corrections (`--ids` does exactly what a dry run listed) |
 | `purge-trash [--days N]` | delete for good what is in the trash longer than 30 days |

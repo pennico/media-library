@@ -170,6 +170,15 @@ def test_a_failed_alert_command_is_tried_again_next_time(inst):
     assert len(inst.alerts()) == 2 and inst.memo("base")
 
 
+def test_the_first_run_of_a_kind_writes_no_error_noise(inst, server):
+    """No memo yet (a new kind or check): nothing about the missing memo file reaches the job's log."""
+    for r in (inst.run("backup-alert.sh", "ok", "dump", "media-library: the database dump works again"),
+              inst.run("backup-alert.sh", "fail", "base", TITLE, "why"),
+              health(inst, server, checks())):
+        assert r.returncode == 0
+        assert "No such file" not in r.stdout + r.stderr, r.stdout + r.stderr
+
+
 def test_without_alert_command_the_alert_is_only_printed(tmp_path):
     inst = Install(tmp_path, alert_command=False)
     r = inst.run("backup-alert.sh", "fail", "dump", TITLE, "why")

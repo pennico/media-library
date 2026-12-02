@@ -33,7 +33,7 @@ node --test tests/joplin_strip.test.mjs            # the Joplin client's line st
   migration.
 - **Data corrections are `medialib` commands**, not migrations and not SQL
   by hand: a dry run unless `--apply`, writing through `db.write_tx` with
-  their own client name (for example `medialib series-status`).
+  their own client name (for example `medialib undated-watches`).
 - **No private data**: no host names, paths, addresses, accounts, names or
   library data in the repository. Tests use made-up data and documentation
   address ranges.

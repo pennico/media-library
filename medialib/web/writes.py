@@ -324,7 +324,7 @@ def today():
 
 def sync_status(conn, item):
     """After reading edits: make the entry's status agree with the readings
-    (the database checks this at commit). A series follows its seasons (D93: medialib/seasons.py)."""
+    (the database checks this at commit). A series is never made Abandoned by its seasons (D100)."""
     e = conn.execute("SELECT status FROM library.entry WHERE item_id = %s", (item,)).fetchone()
     rs = conn.execute("SELECT state FROM library.consumption WHERE item_id = %s AND deleted_at IS NULL", (item,)).fetchall()
     states = [r["state"] for r in rs]
@@ -339,8 +339,6 @@ def sync_status(conn, item):
         status = "dropped" if "dropped" in states else "planned"
     elif status == "dropped" and "dropped" not in states and not (series and "completed" in states):
         status = "planned"
-    if series and not open_state:
-        status = seasons.status(conn, item, status)
     if status != e["status"]:
         conn.execute("UPDATE library.entry SET status = %s, status_changed_at = now() WHERE item_id = %s", (status, item))
 

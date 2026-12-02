@@ -492,14 +492,11 @@ The console changes status through one API call that also opens or closes
 the reading in the same transaction ("Mark as reading" opens one today; "Read"
 closes it today).
 
-- **A series follows its seasons (D93):** with no watch in progress and a
-  finished watch, it is Abandoned when a regular season (number > 0) that had
-  aired by its last finished watch has no watch, else Watched. A whole-series
-  watch covers the seasons aired by its end (all of them when undated).
-  Abandoned with a dropped watch stays; Watched set by hand stays. The
-  commit-time check accepts a series Abandoned with a finished watch alone
-  (migration 0036). `medialib series-status [--apply]` brings older rows in
-  line (a dry run unless `--apply`).
+- **A series' Watched or Abandoned is the owner's (D100, replacing D93 (3)):**
+  finishing season watches never makes a series Abandoned because an aired
+  season has no watch; Abandoned comes only from the owner (the status, or a
+  dropped watch). The commit-time check still accepts a series Abandoned with
+  a finished watch alone (migration 0036). The Seasons left chip only informs.
 - **A read date wins** over To read / Reading in Edit mode and Edit all (D93).
 - Started and ended dates are not after today (one day of slack for the
   browser's local day).
@@ -1418,8 +1415,8 @@ motion" the panel just opens.
   Netflix, Prime Video, HBO Max, Disney+, Apple TV+, YouTube / Google Play,
   Viaplay, DR TV, TV 2 Play, cinema, TV, disc, other) says where. The
   provenance guard tracks the three new columns.
-- One card per series (D45). The series' status follows its seasons: see the
-  series rule in §4.3 (D93) and `medialib series-status`. `/api/library`
+- One card per series (D45). The series' status is the owner's (§4.3, D100).
+  `/api/library`
   items carry `seasonsAired` (an int, or null when no season has an air date)
   for the Seasons left chip.
 - `catalog.movie` gains `origin_countries`; `catalog.series` gains

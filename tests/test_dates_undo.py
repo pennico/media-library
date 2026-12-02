@@ -184,31 +184,24 @@ def test_no_more_episodes_than_the_season_has(c, app):
     assert s == 200                         # season 2's count is not known
 
 
-# ------------------------------------------------------------------ a series' status from its seasons
+# ------------------------------------------------------------------ a series' status is the owner's (D100)
 
-def test_a_series_is_watched_or_abandoned_by_its_seasons(c, app):
+def test_finished_season_watches_never_make_a_series_abandoned(c, app):
     pid = series(app, ["2015-01-01", "2016-01-01", "2024-03-01", None])
     s, d = c.call("POST", "api/items/" + pid + "/readings", {"state": "completed", "season": 1, "ended": "2023-05"})
-    assert s == 200 and d["status"] == "dropped"           # season 2 had aired and was skipped
-    s, d = c.call("POST", "api/items/" + pid + "/readings", {"state": "completed", "season": 2, "ended": "2023-06-01"})
-    assert s == 200 and d["status"] == "completed"         # season 3 aired after the last watch: a new one
-    s2 = next(r["id"] for r in d["readings"] if r["season"] == 2)
-    assert c.call("DELETE", "api/readings/" + s2)[0] == 200
-    assert detail(c, pid)["status"] == "dropped"
-    item = next(i for i in c.call("GET", "api/library")[1]["items"] if i["id"] == pid)
-    assert item["seasonsAired"] == 3 and item["seasonWatches"]["done"] == 1   # season 4 has no air date yet
-    # a watch of the whole series covers the seasons aired by its end
-    whole = series(app, ["2015-01-01", "2016-01-01"])
-    s, d = c.call("POST", "api/items/" + whole + "/readings", {"state": "completed", "ended": "2023"})
+    assert s == 200 and d["status"] == "completed"         # season 2 had aired and has no watch: still Watched
+    s, d = c.call("POST", "api/items/" + pid + "/readings", {"state": "completed", "season": 3, "ended": "2024-06-01"})
     assert s == 200 and d["status"] == "completed"
-    # one the owner abandoned (a dropped watch) stays Abandoned
+    s3 = next(r["id"] for r in d["readings"] if r["season"] == 3)
+    assert c.call("DELETE", "api/readings/" + s3)[0] == 200
+    assert detail(c, pid)["status"] == "completed"
+    item = next(i for i in c.call("GET", "api/library")[1]["items"] if i["id"] == pid)
+    assert item["seasonsAired"] == 3 and item["seasonWatches"]["done"] == 1   # the Seasons left chip still counts
+    # Abandoned is the owner's: set by hand it stays, also when a finished watch is added
     gave_up = series(app, ["2015-01-01", "2016-01-01"])
     assert c.call("POST", "api/items/" + gave_up + "/status", {"status": "dropped", "date": "2023"})[0] == 200
     s, d = c.call("POST", "api/items/" + gave_up + "/readings", {"state": "completed", "season": 2, "ended": "2023-02"})
     assert s == 200 and d["status"] == "dropped"
-    # Watched set by hand stays (a watch of the whole series, today)
-    s, d = c.call("POST", "api/items/" + pid + "/status", {"status": "completed"})
-    assert s == 200 and d["status"] == "completed"
     undated = series(app, [None, None])
     lib = c.call("GET", "api/library")[1]["items"]
     assert next(i for i in lib if i["id"] == undated)["seasonsAired"] is None      # not known: the page counts seasons
@@ -221,7 +214,7 @@ class NoStore:
         raise CoverError("no network in tests")
 
 
-def test_the_watch_import_follows_the_season_rule(cfg, app, tmp_path):
+def test_the_watch_import_keeps_a_finished_series_watched(cfg, app, tmp_path):
     from medialib.importer import watch
     title, tmdb_id = uniq("Made-up drama"), 990_000 + uuid.uuid4().int % 9999
     details = {"id": tmdb_id, "name": title, "original_name": title, "original_language": "en",
@@ -238,42 +231,15 @@ def test_the_watch_import_follows_the_season_rule(cfg, app, tmp_path):
         return watch.run(cfg, str(path), apply=True, out_dir=str(tmp_path), log=lambda *_: None, conn=app, store=NoStore())
     assert not run()["failed"]
     item = app.execute("SELECT id FROM catalog.media_item WHERE title = %s", (title,)).fetchone()["id"]
-    assert app.execute("SELECT status FROM library.entry WHERE item_id = %s", (item,)).fetchone()["status"] == "dropped"
+    assert app.execute("SELECT status FROM library.entry WHERE item_id = %s", (item,)).fetchone()["status"] == "completed"
     again = run()
     assert not again["results"][0]["changes"]
 
 
-def test_series_status_command_lists_then_changes(cfg, app, capsys):
-    """The rows saved before the rule: a dry run lists them, --apply changes them through the audited write path."""
-    from medialib import __main__ as cli, seasons
-    with tx(app, source="tmdb"):
-        item = app.execute("INSERT INTO catalog.media_item (kind, title) VALUES ('series', %s) RETURNING id",
-                           (uniq("Made-up saga"),)).fetchone()["id"]
-        app.execute("INSERT INTO catalog.series (item_id) VALUES (%s)", (item,))
-        for n, d in ((1, "2015-01-01"), (2, "2016-01-01"), (3, "2030-01-01")):
-            screen.season_row(app, item, {"number": n, "air_date": d})
-        db.set_source(app, "owner")
-        add_entry(app, item, "completed")
-        app.execute("INSERT INTO library.consumption (item_id, season_id, state, ended_on, ended_precision, source)"
-                    " VALUES (%s, %s, 'completed', '2023-01-01', 'day', 'owner')", (item, screen.season_id(app, item, 1)))
-    pid = pid_of(app, item)
-    assert cli.main(["--db", cfg.db_name, "series-status"]) == 0
-    out = capsys.readouterr().out
-    line = next(x for x in out.splitlines() if pid in x)
-    assert line.startswith("would change") and "Watched -> Abandoned" in line and "season 2 " in line
-    assert "dry run" in out
-    assert app.execute("SELECT status FROM library.entry WHERE item_id = %s", (item,)).fetchone()["status"] == "completed"
-    lines = []
-    assert seasons.fix(app, apply=True, log=lines.append) >= 1
-    assert any(pid in x and x.startswith("changed") for x in lines)
-    e = app.execute("SELECT status, provenance FROM library.entry WHERE item_id = %s", (item,)).fetchone()
-    assert e["status"] == "dropped" and e["provenance"]["status"]["src"] == "owner"
-    a = app.execute("SELECT client, reason FROM audit.change WHERE table_name = 'library.entry' AND row_key = %s::jsonb"
-                    " ORDER BY id DESC LIMIT 1", (json.dumps({"item_id": item}),)).fetchone()
-    assert a["client"] == "series-status" and "D93" in a["reason"]
-    lines = []
-    seasons.fix(app, log=lines.append)
-    assert not any(pid in x for x in lines)
+def test_the_series_status_command_is_gone(cfg):
+    from medialib import __main__ as cli
+    with pytest.raises(SystemExit):
+        cli.main(["--db", cfg.db_name, "series-status"])
 
 
 # ------------------------------------------------------------------ Undo of deletes

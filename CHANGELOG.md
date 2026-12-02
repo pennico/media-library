@@ -4,6 +4,19 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-02
+
+Update with `deploy/update.sh v1.1.1`. No migration.
+
+- **A series is no longer made Abandoned by its seasons** (D100, replaces
+  D93 (3)): finishing season watches, in the console or the watch import,
+  leaves a series Watched even when an aired season has no watch; Abandoned
+  comes only from you (the status, or a dropped watch). `medialib
+  series-status` is removed. The Seasons left chip stays, as information.
+- `ops/backup-alert.sh` no longer writes "No such file or directory" to the
+  job logs the first time a job or check runs (the memo read was silenced
+  after its redirection had already failed).
+
 ## [1.1.0] - 2026-12-02
 
 Update with `deploy/update.sh v1.1.0`; from an older install, docs/INSTALL.md

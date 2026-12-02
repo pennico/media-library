@@ -40,7 +40,7 @@ fail_or_ok() {  # fail|ok KIND TITLE BODY
   today=$(date +%F)
   # The memo holds "<day> fail" (told that day, not fixed yet) or "<day> ok" (told, and fixed again that day). One
   # alert a day per KIND even when a check flaps: a fail after an ok on the same day is not told again.
-  read -r day state < "$memo" 2>/dev/null || { day=; state=; }
+  { read -r day state < "$memo"; } 2>/dev/null || { day=; state=; }   # no memo yet: silent (the redirection fails first)
   if [ "$what" = fail ]; then
     if [ "$day" = "$today" ]; then
       echo "backup-alert: $kind already told today, not again: $title"
