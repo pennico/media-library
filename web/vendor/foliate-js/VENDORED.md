@@ -11,6 +11,9 @@ by medialib from `/vendor/foliate-js/` as `text/javascript`, under the reader pa
 - `vendor/zip.js` is upstream's minified bundle of zip.js 2.8.22 (`@zip.js/zip.js`, the `zip-core` entry),
   BSD-3-Clause, Copyright (c) 2023 Gildas Lormeau. Its license text is in `vendor/zip.js.LICENSE`, taken from
   the npm tarball whose sha512 matches upstream's `package-lock.json`.
+- Last checked against upstream: 2026-12-02 (no update taken). foliate-js `main` is still the pinned commit.
+  zip.js has newer releases (2.25.1 of 2026-11-29) and no published security advisory; upstream foliate-js
+  still bundles 2.8.22, so the bundle stays as it is.
 
 All files are byte-identical to the pinned commit; nothing is patched.
 

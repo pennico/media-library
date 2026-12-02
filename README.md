@@ -69,17 +69,20 @@ looks like a bookshelf.
   (shared with [agent-console](https://github.com/pennico/agent-console) if
   you use it).
 
-Status: 1.0.0, used daily by its author.
+Status: 1.1.0, used daily by its author. Every release is a git tag on
+`main` (`v1.1.0`); [`CHANGELOG.md`](CHANGELOG.md) says what each one changed.
 
 ## Docs
 
 | File | What |
 |---|---|
-| [`docs/INSTALL.md`](docs/INSTALL.md) | install, update, backups, rollback |
+| [`docs/INSTALL.md`](docs/INSTALL.md) | install, update, backups and alerts, rollback |
 | [`DESIGN.md`](DESIGN.md) | needs, PostgreSQL vs MySQL, schema, integrity and operations, import mapping |
-| [`DECISIONS.md`](DECISIONS.md) | design decisions (cited in the code as D1…D87) |
+| [`DECISIONS.md`](DECISIONS.md) | design decisions (cited in the code as D1…D99) |
 | [`SECURITY.md`](SECURITY.md) | security model and how to report a problem |
 | [`CHANGELOG.md`](CHANGELOG.md) | releases |
+| [`CONTRIBUTING.md`](CONTRIBUTING.md) | ground rules, CI, the release checklist |
+| [`AGENTS.md`](AGENTS.md) | working rules for coding agents (and people): tests, docs to touch, deploys |
 
 ## Layout
 
@@ -92,9 +95,9 @@ Status: 1.0.0, used daily by its author.
 | `tests/` | one test per database rule, importer, metadata fill, web API |
 | `tools/devdb.py` | development PostgreSQL 18.6 without root (PGDG packages in `.devdb/`) |
 | `tools/restore_drill.py` | dump/restore + point-in-time recovery drill on the dev cluster |
-| `tools/uicheck/` | browser checks of the console (headless Chromium, a copy of the dev database): `run.py` |
-| `ops/` | WAL archiver, dump, base backup, restore test and Joplin feed and list scripts |
-| `deploy/` | Dockerfile, compose file, `pg_hba.conf`, `env.example`, `make-password.py`; `deploy/joplin/`: the headless Joplin client for the lists |
+| `tools/uicheck/` | browser checks of the console (headless Chromium, on a copy of the dev database or a made-up library): `run.py` |
+| `ops/` | WAL archiver, dump, base backup, restore test, alerts (`backup-alert.sh`) and Joplin feed and list scripts |
+| `deploy/` | Dockerfile, compose file, `pg_hba.conf`, `env.example`, `make-password.py`, `update.sh` (update to a tag, or go back); `deploy/joplin/`: the headless Joplin client for the lists |
 
 ## Development
 
@@ -119,6 +122,27 @@ its source, and never lets an automated source change a value the owner set.
 Tests can also use any PostgreSQL 18 server: set `MEDIALIB_DB_HOST`,
 `MEDIALIB_DB_PORT` and `MEDIALIB_SECRETS_DIR` (a folder with `postgres.pw`)
 before running pytest, as CI does.
+
+## Commands
+
+`python -m medialib <command>` (in the install: `docker compose run --rm
+tools <command>`, or `docker exec medialib-app python -m medialib <command>`).
+Commands that change data are dry runs unless `--apply`.
+
+| Command | What |
+|---|---|
+| `bootstrap`, `migrate` | roles and database; apply pending migrations |
+| `import SNAPSHOT`, `import-watch FILE` | Yamtrack / CWA snapshot; a watch history |
+| `adopt-files [SNAPSHOT_DIR]` | copy the imported CWA ebook files into the store; without a snapshot it only sets aside CWA rows an upload replaced |
+| `categorize`, `titles` | categories for every book; other-language titles from TMDB |
+| `joplin`, `joplin-lists` | the Joplin review notes and To watch / To read lists (run by `ops/`) |
+| `series-status` | series Watched or Abandoned by their season watches |
+| `check` | lists of rows to look at, ids only; changes nothing |
+| `undated-watches [--ids N,N]`, `extra-editions [--ids N,N]` | approved data corrections (`--ids` does exactly what a dry run listed) |
+| `purge-trash [--days N]` | delete for good what is in the trash longer than 30 days |
+| `audit-head [--check FILE]` | print the audit chain's head as JSON, or check that the head in FILE is still there |
+| `test-data [--remove]` | made-up items in the Test section |
+| `serve` | the console |
 
 ## License
 

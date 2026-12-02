@@ -34,7 +34,7 @@ the keyboard, the phone sheet, the cached library, and how long clicks take.
 
 ```bash
 python3 tools/devdb.py start                  # the dev database, with a library in it (medialib)
-cd tools/uicheck && npm install && npx playwright install chromium && cd -
+cd tools/uicheck && npm ci && npx playwright install chromium && cd -   # npm ci: Playwright from package-lock.json
 .venv/bin/python tools/uicheck/run.py         # every check; or name some: run.py shelf keyboard
 .venv/bin/python tools/uicheck/run.py --perf 10 4
 .venv/bin/python tools/uicheck/run.py --made-up shelf keyboard   # on a made-up library instead
@@ -94,9 +94,9 @@ of them pass on `--made-up` as well.
 In CI there is no dev cluster: when `MEDIALIB_DB_HOST` is set (with
 `MEDIALIB_DB_PORT` and `MEDIALIB_SECRETS_DIR`, as the test job sets them for a
 Postgres service), `run.py` uses that server as it is and does not start
-`tools/devdb.py`; only `--made-up` / `--smoke` make sense there. The job also
-needs Node, `npm install` in `tools/uicheck` (Playwright is pinned to one version) and `npx playwright install --with-deps
-chromium`, then `python tools/uicheck/run.py --smoke`.
+`tools/devdb.py`; only `--made-up` / `--smoke` make sense there. CI's
+`browser-smoke` job does this: Node, `npm ci --ignore-scripts` in `tools/uicheck` (Playwright from the committed
+`package-lock.json`) and `npx playwright install --with-deps chromium`, then `python tools/uicheck/run.py --smoke`.
 
 ## Writing a check that runs on any library
 

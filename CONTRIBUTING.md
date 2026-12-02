@@ -33,6 +33,47 @@ scripts/scan-private.sh
 scripts/scan-private.sh --history origin/main..HEAD   # your commits: messages, added lines, noreply identities
 ```
 
+## CI
+
+- **Hash-checked installs.** CI installs with `pip install --require-hashes
+  -r requirements.lock -r requirements-dev.lock`. `requirements.lock` holds
+  the hashes of the files for the image's platform (Python 3.13, Linux
+  x86_64); `requirements-dev.lock` (pytest and what it needs) every file
+  PyPI has for each version. To change a pin, edit `requirements.txt` or
+  `requirements-dev.txt`, then write the new versions and their sha256
+  values into the lock (`pip download --no-deps <name>==<version>` and
+  `pip hash <file>`, or the hashes PyPI lists for that version), and check
+  in a fresh venv that the install above still works.
+- **Browser checks.** `tools/uicheck` installs Playwright with `npm ci` from
+  its committed `package-lock.json`. The `browser-smoke` job runs
+  `tools/uicheck/run.py --smoke` on a made-up library. Locally, "all
+  browser checks green" means `run.py` (dev library) and `run.py
+  --made-up`.
+- **Node test.** `node --test tests/joplin_strip.test.mjs` (Node 22.5+);
+  pytest runs it and skips it when Node or `node:sqlite` is missing.
+- Actions are pinned by commit SHA (the tag in a comment); bump them by
+  hand.
+
+## Release checklist
+
+1. `CHANGELOG.md`: rename `[Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD` (the
+   tag's version) and put an empty `## [Unreleased]` above it. `release.yml`
+   takes the draft's notes from that section.
+2. Bump the version in `medialib/__init__.py` (`__version__`) and the
+   README's status line to the same X.Y.Z.
+3. **DESIGN claims touched by this change**: read the DESIGN.md sections the
+   release changed and correct what is no longer true.
+4. Check upstream foliate-js and zip.js once per release (for a newer
+   commit or a security fix) and record the date and what you found in
+   `web/vendor/foliate-js/VENDORED.md`.
+5. Run `npm audit --omit=dev` on `deploy/joplin` and record the numbers in
+   SECURITY.md (the accepted baseline).
+6. Tests, both browser-check runs and `scripts/scan-private.sh` (tree and
+   `--history`) green on the exact commit.
+7. Tag that commit on `main` (`git tag -a vX.Y.Z`) and push the tag:
+   `release.yml` scans again and drafts the GitHub release; publish it by
+   hand. Each security fix gets a release of its own.
+
 ## Pull requests
 
 1. Fork, create a branch, and make your change with a minimal diff.

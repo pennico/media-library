@@ -13,13 +13,15 @@ password helper), about 800 MB of RAM to spare.
 ```bash
 BASE=/srv/media-library            # any folder; the examples use this one
 sudo install -d -o "$USER" -g "$USER" -m 750 "$BASE"
-git clone https://github.com/pennico/media-library.git "$BASE/app"
+git clone https://github.com/pennico/media-library.git "$BASE/src"   # the source; updates come from it
 cd "$BASE"
+TAG=$(git -C src describe --tags --abbrev=0)   # the latest release, e.g. v1.1.0
+mkdir app && git -C src archive "$TAG" | tar -x -C app && echo "$TAG" > app/REVISION
 install -d -m 700 secrets state state/no-passkeys
 install -d -m 750 media out
 # written by the postgres user (uid 999) inside medialib-db; your group may read
 sudo install -d -o 999 -g 999 -m 700 wal-archive
-sudo install -d -o 999 -g "$(id -g)" -m 2770 backups backups/dumps backups/base
+sudo install -d -o 999 -g "$(id -g)" -m 2770 backups backups/dumps backups/base backups/pre-update
 
 for f in postgres ml_migrator ml_app ml_readonly; do
   ( umask 077; python3 -c 'import secrets; print(secrets.token_urlsafe(32))' > secrets/$f.pw )
@@ -36,10 +38,23 @@ In `.env`, set `OWNER_LOGIN` to your Tailscale login (`tailscale status
 --json` shows it under `User`; if the server is a tagged device, its own
 entry says `tagged-devices`: use the login of the device you browse from) and
 `MEDIALIB_ORIGIN` to the address you will
-publish in step 4. If you use
+publish in step 4, and `MEDIALIB_SRC` to the full path of `src/` (the
+clone updates come from, e.g. `/srv/media-library/src`). If you use
 [agent-console](https://github.com/pennico/agent-console), you can point
 `CONSOLE_PASSWORD_FILE` at its password file and `AGENT_CONSOLE_STATE` at its
 state folder: the same password and passkeys then unlock both.
+
+Optional keys in `.env`:
+
+- `TRUSTED_PEERS`: the only peers whose `Tailscale-User-Login` header counts
+  (IPs or networks, comma-separated), e.g. the address Tailscale Serve
+  connects from. Empty: every peer that reaches `127.0.0.1:8099` counts.
+  Look the address up before you set it (for example in the console's access
+  log): a wrong one locks you out of writes. SECURITY.md says why.
+- `ALERT_COMMAND`, `HEALTH_URL`: where the backup and health alerts go (7).
+
+`app/REVISION` is the release the image is built from: `/healthz` reports
+it, and the build needs the file.
 
 ## 2. Database
 
@@ -92,11 +107,13 @@ after an import; new books get their category when added.
 
 ```bash
 docker compose up -d app
-curl -s http://127.0.0.1:8099/healthz; echo
+curl -s http://127.0.0.1:8099/healthz; echo   # {"ok": true, ..., "revision": "v1.1.0"}
 sudo tailscale serve --bg --https=8443 http://127.0.0.1:8099   # pick a free port; Funnel stays off
 ```
 
-Open `https://<server>.<tailnet>.ts.net:8443/`. Everyone on the tailnet can
+`/healthz` may answer 503 `{"ok": false, "error": "busy"}` when every
+database connection is in use (the database itself is fine); ask again in a
+moment. Open `https://<server>.<tailnet>.ts.net:8443/`. Everyone on the tailnet can
 read; only `OWNER_LOGIN` can write, after unlocking with the password.
 
 ## 5. Readest (optional)
@@ -228,12 +245,45 @@ The client never fights your devices:
 ```bash
 OPS=$BASE/app/ops
 ( crontab -l 2>/dev/null
-  echo "5 3,9,15,21 * * * flock -n /tmp/medialib-dump.lock $OPS/backup-dump.sh > $BASE/backups/dump.log 2>&1"
-  echo "50 2 * * * flock -n /tmp/medialib-base.lock $OPS/backup-base.sh > $BASE/backups/base.log 2>&1"
-  echo "0 4 * * 0 flock -n /tmp/medialib-restore.lock $OPS/restore-test.sh > $BASE/backups/restore-test.log 2>&1"
+  echo "5 3,9,15,21 * * * flock -n /tmp/medialib-dump.lock $OPS/backup-dump.sh >> $BASE/backups/dump.log 2>&1"
+  echo "50 2 * * * flock -n /tmp/medialib-base.lock $OPS/backup-base.sh >> $BASE/backups/base.log 2>&1"
+  echo "0 4 * * 0 flock -n /tmp/medialib-restore.lock $OPS/restore-test.sh >> $BASE/backups/restore-test.log 2>&1"
+  echo "0 * * * * flock -n /tmp/medialib-health.lock $OPS/backup-alert.sh health >> $BASE/backups/health.log 2>&1"
 ) | crontab -
 $OPS/backup-dump.sh && $OPS/backup-base.sh && $OPS/restore-test.sh
 curl -s http://127.0.0.1:8099/api/health
+```
+
+The logs grow by each run; above 1 MB a log moves to `<name>.log.1` (one old
+copy is kept). The restore test needs `python3` on the host.
+
+**Alerts.** Nobody reads cron's output, so every job alerts when it fails,
+through `ops/backup-alert.sh`:
+
+- the dump, the base backup and the restore test alert on a failed run
+  (their exit code), and the restore test also on every failed comparison;
+- the hourly `backup-alert.sh health` reads `/api/health` and alerts on each
+  failing check by name, and when the console does not answer;
+- at most one alert a day per job or check; when it works again, one note
+  says so;
+- `ALERT_COMMAND` in `.env` is the command that sends it: it gets the title
+  and the body as its last two arguments (any notifier command you have).
+  Empty: the alert is only written to the job's log. `HEALTH_URL` defaults to
+  `http://127.0.0.1:8099/api/health`.
+
+Optionally, each job also pings a healthchecks.io-style URL (start, success,
+fail), so a job that never runs is noticed too. Put the URLs in
+`secrets/healthchecks.env`, one key a line; a missing file or key means no
+ping:
+
+```bash
+( umask 077; cat > secrets/healthchecks.env <<'HC'
+HC_PING_DUMP=https://hc-ping.example/<uuid>
+HC_PING_BASE=https://hc-ping.example/<uuid>
+HC_PING_RESTORE=https://hc-ping.example/<uuid>
+HC_PING_HEALTH=https://hc-ping.example/<uuid>
+HC
+)
 ```
 
 Set the dump times a few minutes before your file backup (restic, Backrest,
@@ -242,14 +292,30 @@ Set the dump times a few minutes before your file backup (restic, Backrest,
 | Layer | What | Restores |
 |---|---|---|
 | History | every change in `audit.change` (hash-chained) | one field or one book, without backups |
-| Dump | `backups/dumps/medialib-*.dump`, 14 days | any dump, portable across PostgreSQL versions |
+| Dump | `backups/dumps/medialib-*.dump`, 14 days, each with its audit chain head (`*.audit-head.json`) | any dump, portable across PostgreSQL versions |
+| Pre-update dump | `backups/pre-update/medialib-*.dump`, taken by every update, **never pruned** | the database as it was before an update (Rollback) |
 | PITR | nightly base backup + WAL archive, 7 days | any second in that window |
 | Your file backup | all of the above | its own retention |
 
 `/api/health` returns 503 when a check fails (schema version, page checksums,
-WAL archiving, ICU collation drift, audit chain, dump < 7 h, base backup
-< 26 h, restore test < 8 days, and the Joplin feed's last run once it is
-set up), so an uptime monitor can watch it.
+WAL archiving, ICU collation drift, audit chain, audit chain head kept, dump
+< 7 h, base backup < 26 h (finished ones only), restore test ok and < 8
+days, and the Joplin feed's and lists' last runs once they are set up). The
+hourly `backup-alert.sh health` line above is what reads it and alerts; the
+console also shows a badge beside the key bar when a check fails. Any other
+monitor can poll it too.
+
+The weekly restore test restores the newest base backup with the WAL archive
+(PITR) and the newest dump, and fails (`ok: false` in
+`backups/restore-test.json`, and an alert) when either copy's audit chain or
+page checksums fail, when the dump's audit head is not in both copies
+unchanged, when the dump has more audit rows than the PITR copy or a table's
+counts are far apart, or when the PITR copy does not reach the WAL position
+taken at its start. Only finished base backups count; a failed run's `.tmp`
+folder is removed by the next run.
+
+Pre-update dumps are never pruned: remove old ones by hand once you no
+longer need to go back that far.
 
 Restore a dump into a scratch database to look at it:
 
@@ -261,33 +327,138 @@ docker exec -u postgres medialib-db pg_restore -d scratch /backups/dumps/mediali
 For point in time, `ops/restore-test.sh` shows every step; add
 `recovery_target_time = '<time>'` to stop at a chosen second.
 
-## Update
+**Replace the live database with a dump** (going back after an update, or
+after a bad change): stop the console, keep the current database under
+another name, make an empty one and restore into it.
 
 ```bash
-cd "$BASE" && git -C app pull --ff-only && cp app/deploy/docker-compose.yml .
-docker compose build && docker compose run --rm tools migrate && docker compose up -d app
+cd "$BASE" && docker compose stop app
+D=/backups/pre-update/medialib-<time>-<label>.dump      # or /backups/dumps/medialib-<time>.dump
+docker exec -u postgres medialib-db psql -Xc "ALTER DATABASE medialib RENAME TO medialib_before_restore"
+docker compose run --rm tools bootstrap                 # an empty "medialib" with its owner and grants
+docker exec -u postgres medialib-db pg_restore --exit-on-error -d medialib "$D"
+docker compose up -d app
+# once all is well: docker exec -u postgres medialib-db dropdb medialib_before_restore
 ```
 
+After an intended restore to an older point, the health check "audit chain
+head kept" fails, because the newest rows it saw are gone. Once you have
+checked that the restore is what you wanted, let it start again from the
+restored head:
+
+```bash
+rm "$BASE/state/audit-head.json" && docker compose restart app
+```
+
+`docker exec medialib-app python -m medialib audit-head --check <file>`
+says whether the head in a dump's `.audit-head.json` is still there
+unchanged (exit 0) or not (1).
+
+## Update
+
+Updates go to a release tag on `main`, with `deploy/update.sh`, from the
+install folder:
+
+```bash
+cd "$BASE"
+app/deploy/update.sh --dry-run v1.2.0    # the checks, and every step it would take
+app/deploy/update.sh v1.2.0
+```
+
+What it does, in order:
+
+1. Refuses a source clone (`MEDIALIB_SRC` in `.env`, or `--src CLONE`) with
+   changes to tracked files, fetches the tags, and refuses a revision that is
+   not on `origin/main`. A revision that is not a `v*` tag is only warned
+   about.
+2. **Takes a pre-update dump** into `backups/pre-update/` (never pruned).
+   When the dump fails, nothing else happens.
+3. Writes the release with `git archive` into `app.new/`, plus
+   `app.new/REVISION`.
+4. Keeps the installed code as `app.prev/` (the one before is removed) and
+   moves `app.new/` to `app/`.
+5. Installs the release's `deploy/docker-compose.yml` when it changed; the
+   old one stays as `docker-compose.yml.prev`.
+6. Builds, runs `migrate`, starts the console, and waits for `/healthz` to
+   report the new revision (`HEALTHZ_URL`, default
+   `http://127.0.0.1:8099/healthz`; `HEALTHZ_WAIT`, default 120 s). If it
+   does not, it prints the rollback command and stops with exit 1.
+
 Migrations are forward-only and each runs in one transaction; a changed
-migration file stops the run. From 0.1.0 to 0.2.0: create `secrets/reader.pw`
-first (step 1); the compose file needs it. To 0.3.0: create
-`secrets/google-books.key` (empty is fine), run `categorize` once (3b) and
-add the purge line (6b). To 0.6.0: create `secrets/tmdb.key` (empty is fine)
-before `docker compose up`; migration 0014 runs with `migrate`. To 0.8.0:
-migration 0016 (sections); `docker compose run --rm tools test-data` adds
-made-up items to the Test section to try the console with (`--remove` deletes them). To 0.8.1: migration 0017 (places to watch). To 1.0.0: no
-migration; the first start makes the 160, 480 and 640 px thumbnails of the chosen
-covers in the background (about 110 KB more per cover, in `media/thumbs/`). After
-1.1.0 (2026-11-12): migration 0030 (Joplin lists); the lists themselves are
-optional (6d). Book series (2026-11-18): migration 0031 moves the film
-collections into the new group tables (`catalog.item_group`,
-`catalog.group_member`) and drops `catalog.movie.collection_id`, so code from
-before it cannot read the database after it: to go back, restore the dump
-taken before the update (7). Series suggestions (2026-11-18): migration 0032
-adds one table (`ingest.series_suggestion`) and changes nothing else; to go
-back to the code before it, drop that table and its row in
-`meta.schema_migration` (version 32) as the superuser, so the health check
-expects 31 again; the series themselves stay.
+migration file stops the run. When a release changed `deploy/joplin` (the
+CHANGELOG says so), rebuild the lists client too:
+`docker compose -f docker-compose.yml -f app/deploy/joplin/compose.yml build joplin`.
+Read the release's CHANGELOG section first: it names new `.env` keys,
+secrets and cron lines.
+
+**From an install made before 1.1.0** (the code in `app/` is a git clone,
+no `deploy/update.sh`), make a copy of the clone the source once, then
+update with the script from the release:
+
+```bash
+cd "$BASE" && cp -a app src && echo "MEDIALIB_SRC=$BASE/src" >> .env
+git -C src fetch --tags && git -C src checkout -q v1.1.0
+bash src/deploy/update.sh v1.1.0
+```
+
+The old `backup-dump.sh` has no pre-update mode, so that first dump lands in
+`backups/dumps/` and is pruned after 14 days: copy it to
+`backups/pre-update/` to keep it. Then change the cron lines to the ones in
+step 7 (`>>` and the hourly health line) and set `ALERT_COMMAND`.
+
+Notes per version:
+
+- 0.1.0 → 0.2.0: create `secrets/reader.pw` first (step 1); the compose
+  file needs it.
+- To 0.3.0: create `secrets/google-books.key` (empty is fine), run
+  `categorize` once (3b) and add the purge line (6b).
+- To 0.6.0: create `secrets/tmdb.key` (empty is fine) before
+  `docker compose up`; migration 0014 runs with `migrate`.
+- To 0.8.0: migration 0016 (sections); `docker compose run --rm tools
+  test-data` adds made-up items to the Test section to try the console with
+  (`--remove` deletes them). To 0.8.1: migration 0017 (places to watch).
+- To 1.0.0: no migration; the first start makes the 160, 480 and 640 px
+  thumbnails of the chosen covers in the background (about 110 KB more per
+  cover, in `media/thumbs/`).
+- To 1.1.0: migrations 0018 and 0030-0038 (Joplin lists, book series,
+  series suggestions, audit head and narrower app rights, series status,
+  people purge). Run `migrate` before the next daily `purge-trash`: it calls
+  0038's functions. Rebuild the joplin image if you use the lists. Several of
+  these migrations can't be undone by older code: see Rollback.
+
+## Rollback
+
+```bash
+cd "$BASE" && app/deploy/update.sh --rollback     # --dry-run first if you like
+```
+
+`--rollback` swaps `app/` and `app.prev/` (and `docker-compose.yml` and its
+`.prev`) back, builds, starts the console and waits for `/healthz`. It only
+goes back one step, and it can't undo a migration: it lists the migrations
+the code being left has and the older code has not, and names the newest
+pre-update dump.
+
+**When a migration ran**, the older code may not read the database
+(`/healthz` answers 503 on the schema version). Restore the pre-update dump
+the update took (7, "Replace the live database with a dump"), then start the
+console. Anything written since the update is lost; the audit history in the
+newer database (kept as `medialib_before_restore`) shows what it was.
+
+Per migration:
+
+- 0031 (book series) moves the film collections into the new group tables
+  (`catalog.item_group`, `catalog.group_member`) and drops
+  `catalog.movie.collection_id`: code from before it can't read the
+  database after it. Restore the pre-update dump.
+- 0032 (series suggestions) adds one table (`ingest.series_suggestion`) and
+  changes nothing else: to go back to the code before it, you can instead
+  drop that table and its row in `meta.schema_migration` (version 32) as the
+  superuser, so the health check expects 31 again; the series themselves
+  stay.
+- 0033-0035 (audit head, rights) and 0036 (series status check, a
+  `CREATE OR REPLACE` of `library.check_entry`) and 0038 (people purge):
+  additive, but the older code expects schema version 32 and its health
+  check fails. Restore the pre-update dump.
 
 ## Upgrades
 
