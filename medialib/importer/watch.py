@@ -157,12 +157,18 @@ def entry_and_watches(conn, item, it, res):
         entry = conn.execute("SELECT * FROM library.entry WHERE item_id = %s", (item,)).fetchone()
     labels = {k: (v or {}).get("src") for k, v in (entry["provenance"] or {}).items()}
     n = 0
-    for w in it.get("watches") or []:
+    watches = it.get("watches") or []
+    dated = {w.get("season") for w in watches if w["state"] == "completed" and w.get("ended")}
+    for w in watches:
+        if w["state"] == "completed" and not w.get("ended") and not w.get("started") and w.get("season") in dated:
+            continue                # the file dates this viewing: an undated copy would count it twice (D95)
         rid = screen.add_watch(conn, item, w["state"], _date(w.get("started"), "started"), w.get("started_precision", "day"),
                                _date(w.get("ended"), "ended"), w.get("precision", "day"), season=w.get("season"),
                                episodes=w.get("episodes"), platform=w.get("platform"), source=w.get("source", "owner"),
                                note=w.get("note"))
         n += bool(rid)
+        if rid and w.get("ended"):
+            watch_checks(conn, rid, w, res)
     if n:
         res["changes"].append("{} watch{}".format(n, "es" if n > 1 else ""))
     status = it["status"]
@@ -203,6 +209,27 @@ def entry_and_watches(conn, item, it, res):
     for name in it.get("collections") or []:
         if add_to_collection(conn, item, it["kind"], name):
             res["changes"].append("collection " + name)
+
+
+def watch_checks(conn, rid, w, res):
+    """After a dated watch is added. A finished one makes an undated finished watch of the same item (and
+    season) that another source imported redundant: it is set aside, so one viewing counts once (D95). A
+    season watch that ends before the season aired is saved but named in the report, to be checked."""
+    row = conn.execute("""SELECT c.item_id, c.season_id, c.source, s.season_number, s.air_date,
+                                 catalog.period_end(c.ended_on, c.ended_precision::text) AS ended
+                            FROM library.consumption c LEFT JOIN catalog.season s ON s.item_id = c.season_id
+                           WHERE c.id = %s""", (rid,)).fetchone()
+    if w["state"] == "completed":
+        gone = conn.execute("""UPDATE library.consumption SET deleted_at = now()
+                                WHERE item_id = %s AND season_id IS NOT DISTINCT FROM %s AND id <> %s
+                                  AND state = 'completed' AND started_on IS NULL AND ended_on IS NULL AND deleted_at IS NULL
+                                  AND source NOT IN (%s, 'owner') AND coalesce(provenance #>> '{_row,src}', '') <> 'owner'
+                            RETURNING source""", (row["item_id"], row["season_id"], rid, row["source"])).fetchall()
+        for g in gone:
+            res["changes"].append("undated {} watch set aside".format(g["source"]))
+    if row["air_date"] and row["ended"] < row["air_date"]:
+        res.setdefault("checks", []).append("season {} watch ends {:%Y-%m-%d}, before the season aired ({:%Y-%m-%d})".format(
+            row["season_number"], row["ended"], row["air_date"]))
 
 
 def only_imported(conn, item):
@@ -265,5 +292,8 @@ def run(cfg, path, apply=False, offline=False, out_dir="out", log=print, conn=No
                   ensure_ascii=False, indent=1, default=str)
     log("{}: {}".format("applied" if apply else "dry run, nothing written", ", ".join(
         "{} {}".format(v, k) for k, v in sorted(summary.items()))))
+    checks = sum(len(r.get("checks") or []) for r in results)
+    if checks:
+        log("{} watch{} to check (dated before it aired): see the report".format(checks, "" if checks == 1 else "es"))
     return {"failed": any(r["result"].startswith("error") for r in results), "summary": summary,
             "report_path": report, "results": results}

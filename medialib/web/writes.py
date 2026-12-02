@@ -873,6 +873,20 @@ def attach_file(conn, login, pid, tmp_path, sha, media_dir):
         conn.execute("INSERT INTO catalog.edition_file (edition_id, format, storage, rel_path, size_bytes, sha256, kosync_md5, added_at)"
                      " VALUES (%s, 'epub', 'store', %s, %s, %s, %s, now())",
                      (ids["edition_id"], rel, os.path.getsize(dest), sha, md5))
+        retire_cwa_files(conn, ids["edition_id"])
+
+
+def retire_cwa_files(conn, edition_id):
+    """Once a stored copy serves the book, its imported CWA file rows (nothing serves them: CWA is gone) are
+    set aside; the CWA copy's KOReader document id stays as an alias, so a reading app's position on that copy
+    still finds the book. Inside the caller's write transaction; -> how many."""
+    rows = conn.execute("UPDATE catalog.edition_file SET deleted_at = now() WHERE edition_id = %s AND storage = 'cwa'"
+                        " AND deleted_at IS NULL RETURNING id, kosync_md5", (edition_id,)).fetchall()
+    for r in rows:
+        if r["kosync_md5"]:
+            conn.execute("INSERT INTO catalog.document_alias (document, edition_id, edition_file_id, source)"
+                         " VALUES (%s, %s, %s, 'cwa') ON CONFLICT (document) DO NOTHING", (r["kosync_md5"], edition_id, r["id"]))
+    return len(rows)
 
 
 # ------------------------------------------------------------------- trash
@@ -956,7 +970,26 @@ def purge_trash(conn, media_dir, days=TRASH_DAYS, apply=False, log=print):
                                                             r["deleted_at"]))
     if not rows:
         log("nothing in the trash older than {} days".format(days))
+    purge_leftovers(conn, days, apply, log)
     return len(rows)
+
+
+def purge_leftovers(conn, days, apply, log):
+    """What deletions leave behind, after the same `days` (D36): the places on collections deleted that long ago,
+    and people no book, film or series has credited for that long (catalog.purge_people, definer rights)."""
+    places = conn.execute("""SELECT count(*) AS n FROM library.shelf_item si JOIN library.shelf s ON s.id = si.shelf_id
+                              WHERE s.deleted_at < now() - make_interval(days => %s)""", (days,)).fetchone()["n"]
+    people = conn.execute("SELECT count(*) AS n FROM catalog.uncredited_people(%s)", (days,)).fetchone()["n"]
+    if apply and (places or people):
+        with db.write_tx(conn, "owner", "trash", reason="deleted for good"):
+            conn.execute("""DELETE FROM library.shelf_item WHERE shelf_id IN
+                              (SELECT id FROM library.shelf WHERE deleted_at < now() - make_interval(days => %s))""", (days,))
+            people = conn.execute("SELECT count(*) AS n FROM catalog.purge_people(%s)", (days,)).fetchone()["n"]
+    if places or people:
+        log("{} {} place{} on deleted collections, {} {} no one credits".format(
+            "deleted" if apply else "would delete", places, "" if places == 1 else "s",
+            people, "person" if people == 1 else "people"))
+    return places, people
 
 
 # --------------------------------------------------------- add from an EPUB

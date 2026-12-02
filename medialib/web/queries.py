@@ -485,7 +485,9 @@ def reading_apps(conn):
     docs = [{"document": d["document"], "percentage": d["percentage"], "device": d["device"],
              "updated": iso(d["updated_at"]), "firstSeen": iso(d["first_seen_at"]), "item": d["item"],
              "title": d["title"], "how": d["how"], "appTitle": d["metadata"].get("title"),
-             "appAuthors": d["metadata"].get("authors")} for d in kosync.documents(conn)]
+             "appAuthors": d["metadata"].get("authors"),
+             # no stored file and no alias has this document id: a copy from elsewhere, or one deleted since
+             "unknownFile": d["how"] is None} for d in kosync.documents(conn)]
     books = conn.execute("""SELECT count(DISTINCT e.work_id) AS n FROM catalog.edition_file f
                               JOIN catalog.edition e ON e.id = f.edition_id AND e.deleted_at IS NULL
                               JOIN catalog.media_item i ON i.id = e.work_id AND i.deleted_at IS NULL
@@ -494,6 +496,9 @@ def reading_apps(conn):
                            WHERE tool = 'joplin' AND mode = 'apply' ORDER BY id DESC LIMIT 1""").fetchone()
     unclear = conn.execute("""SELECT title, kind, problem, candidates, seen_at FROM sync.joplin_note
                                WHERE state = 'unclear' ORDER BY seen_at DESC LIMIT 100""").fetchall()
+    # a review note whose film or book was deleted for good (library.purge_item says so in problem)
+    deleted = conn.execute("""SELECT title, kind, problem, seen_at FROM sync.joplin_note
+                               WHERE state = 'deleted' ORDER BY seen_at DESC LIMIT 100""").fetchall()
     synced = conn.execute("SELECT count(*) AS n FROM sync.joplin_note WHERE state = 'synced'").fetchone()["n"]
     lrun = conn.execute("""SELECT started_at, finished_at, status, summary FROM ingest.run
                             WHERE tool = 'joplin_lists' AND mode = 'apply' ORDER BY id DESC LIMIT 1""").fetchone()
@@ -523,6 +528,8 @@ def reading_apps(conn):
             "synced": synced,
             "unclear": [{"title": u["title"], "kind": u["kind"], "problem": u["problem"],
                          "candidates": u["candidates"], "seen": iso(u["seen_at"])} for u in unclear],
+            "deleted": [{"title": u["title"], "kind": u["kind"], "problem": u["problem"], "seen": iso(u["seen_at"])}
+                        for u in deleted],
         },
     }
 

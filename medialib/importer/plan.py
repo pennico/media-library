@@ -540,10 +540,14 @@ class Planner:
         by_book = {w["key"][1]: w for w in self.works}
         for iid, bid in sorted(self.superseded.items()):
             w = by_book[str(bid)]
-            ed = self.superseded_edition(iid)
-            w["editions"].append(ed)
+            # beside a CWA edition (the copy the owner has) the replaced Yamtrack item is not an edition the
+            # owner had, only one Yamtrack once pointed at: it is reported, not added (D95)
+            cwa = any(x[0] == "cwa_book" for e in w["editions"] if e["is_primary"] for x in e["ext_ids"])
+            if not cwa:
+                w["editions"].append(self.superseded_edition(iid))
             self.report.add("superseded", item=iid, title=s.yt_items[iid]["title"], now=w["title"],
-                            similarity=round(text.title_similarity(s.yt_items[iid]["title"], w["title"]), 2))
+                            similarity=round(text.title_similarity(s.yt_items[iid]["title"], w["title"]), 2),
+                            edition="not added: the book has a CWA edition" if cwa else "added")
         for iid, it in sorted(s.yt_items.items()):
             if iid in self.logged or iid in self.superseded:
                 continue

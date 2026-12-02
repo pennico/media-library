@@ -4505,7 +4505,8 @@ function renderJoplin(v, J) {
     <div class="charts">
       <div class="card"><h3>Needs a look ${J.unclear.length ? `<span class="pill warn">${J.unclear.length}</span>` : ""}</h3>
         ${J.unclear.length ? J.unclear.map(u => `<div class="unclear"><b>${esc(u.title)}</b> <span class="muted">${esc(u.kind || "")}</span><br>${esc(u.problem || "")}${u.candidates?.length ? `<div class="muted" style="font-size:12px;margin-top:3px">Close: ${u.candidates.map(c => esc(c.title + (c.authors?.length ? " — " + c.authors.join(", ") : ""))).join(" · ")}</div>` : ""}</div>`).join("")
-          : `<p class="muted">Nothing: every note found its book.</p>`}</div>
+          : (J.deleted || []).length ? "" : `<p class="muted">Nothing: every note found its book.</p>`}
+        ${(J.deleted || []).length ? `<p class="note" style="margin:8px 0 2px"><b>Film or book deleted for good</b></p>` + J.deleted.map(u => `<div class="unclear"><b>${esc(u.title)}</b> <span class="muted">${esc(u.kind || "")}</span><br>${esc(u.problem || "")}</div>`).join("") : ""}</div>
       <div class="card"><h3>Last run</h3>
         <p class="note">${run ? `${esc(when(run.at))} · ${J.synced} note${J.synced === 1 ? "" : "s"} in sync · ${changes ? changes + " change" + (changes === 1 ? "" : "s") : "no changes"}` : "The hourly job hasn't run yet."}</p>
         ${list("Added", sm.added)}${list("Updated", sm.updated)}${list("Errors", sm.errors)}${list("Warnings", sm.warnings)}</div>
@@ -4593,7 +4594,7 @@ function makePreviewApi(P) {
     async session() { return {owner: true, login: "preview", unlockedUntil: null, passkeys: {available: false}}; },
     async health() { return {ok: true, at: new Date().toISOString(), checks: [{name: "preview", ok: true, detail: "no server behind this page: nothing to check"}]}; },
     async readingApps() { return {ready: false, user: "nicola", opds: "https://<server>:8459/opds", kosync: "https://<server>:8459/kosync", documents: [],
-      opdsBooks: 0, joplin: {lastRun: null, synced: 0, unclear: []}}; },
+      opdsBooks: 0, joplin: {lastRun: null, synced: 0, unclear: [], deleted: []}}; },
     async readerPassword() { throw new Error("The preview has no server: the password is on the server only"); },
     async trash() { return {items: [], days: 30}; },
     async trashItem() { throw new Error("The preview keeps every book: deleting needs the server"); },
