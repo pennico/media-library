@@ -4438,10 +4438,11 @@ function when(iso) {
   if (mins < 1) return "just now"; if (mins < 60) return mins + " min ago"; if (mins < 24 * 60) return Math.round(mins / 60) + " h ago";
   return fmtShort(d);
 }
-// an ok run older than the health check's 3 hours means the hourly job stopped: the pill warns, as /api/health does
-const runOkPill = run => Date.now() - new Date(run.at) > 3 * 3600e3
-  ? `<span class="pill warn" title="No run in the last 3 hours: the hourly job may have stopped">last run ${esc(when(run.at))} · late</span>`
-  : `<span class="pill ok">last run ${esc(when(run.at))}</span>`;
+// an ok run older than the health check's hours (the server sends them: lateAfterHours, 3) means the hourly job
+// stopped: the pill warns, as /api/health does
+const runOkPill = (run, late) => { const h = Number(late) > 0 ? Number(late) : 3; return Date.now() - new Date(run.at) > h * 3600e3
+  ? `<span class="pill warn" title="No run in the last ${h} hours: the hourly job may have stopped">last run ${esc(when(run.at))} · late</span>`
+  : `<span class="pill ok">last run ${esc(when(run.at))}</span>`; };
 function renderSync() {
   const v = $("v-sync"), R = READING;
   if (!R) { v.innerHTML = `<p class="empty">Loading…</p>`; return; }
@@ -4478,7 +4479,7 @@ function renderSync() {
 function renderJoplin(v, J) {
   const run = J.lastRun, sm = run?.summary || {};
   const list = (label, xs) => xs && xs.length ? `<p class="note" style="margin:8px 0 2px"><b>${label}</b></p><ul class="plain">${xs.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : "";
-  const runPill = !run ? `<span class="pill plain">not run yet</span>` : run.status === "ok" ? runOkPill(run) : `<span class="pill warn">last run ${esc(run.status)}</span>`;
+  const runPill = !run ? `<span class="pill plain">not run yet</span>` : run.status === "ok" ? runOkPill(run, J.lateAfterHours) : `<span class="pill warn">last run ${esc(run.status)}</span>`;
   const changes = (sm.added || []).length + (sm.updated || []).length;
   v.innerHTML = `<div class="toolbar"><h2>Joplin notes</h2>${runPill}</div>
     <div class="charts">
@@ -4508,7 +4509,7 @@ function renderLists(v, L) {
     + (c.authors?.length ? " — " + c.authors.join(", ") : ""));
   const goItem = (id, title) => id ? `<button class="linkbtn" data-gobook="${esc(id)}">${esc(title || "open")}</button>` : esc(title || "");
   const pill = !run ? `<span class="pill plain">not run yet</span>` : failed ? `<span class="pill warn">the last run failed</span>`
-    : runOkPill(run);
+    : runOkPill(run, L.lateAfterHours);
   const byList = lst => left.filter(l => l.list === lst);
   v.innerHTML = `<div class="toolbar"><h2>Joplin lists</h2>${pill}</div>
     <div class="charts">

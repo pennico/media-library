@@ -61,11 +61,11 @@ def save(conn, item, titles, source):
 
 def backfill(conn, tmdb, apply=False, log=print):
     """Ask TMDB for the titles of every movie and series with a TMDB id that has none of
-    LANGS yet from TMDB. -> {items, changed, failed}."""
+    LANGS yet from TMDB (a locked one is the owner's: 0034). -> {items, changed, failed}."""
     from .fill import tmdb as T
     rows = conn.execute("""SELECT i.id, i.kind, i.title, x.value AS tmdb FROM catalog.media_item i
                              JOIN catalog.external_id x ON x.item_id = i.id AND x.provider IN ('tmdb_movie', 'tmdb_tv')
-                            WHERE i.kind IN ('movie', 'series') AND i.deleted_at IS NULL
+                            WHERE i.kind IN ('movie', 'series') AND i.deleted_at IS NULL AND NOT i.locked
                               AND (SELECT count(*) FROM catalog.item_title t WHERE t.item_id = i.id) < %s
                             ORDER BY i.id""", (len(LANGS),)).fetchall()
     done, changed, failed = 0, 0, []

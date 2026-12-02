@@ -12,6 +12,7 @@
     python -m medialib purge-trash [--days 30] [--apply]
     python -m medialib test-data [--remove]
     python -m medialib titles [--apply]          # movies' and series' titles in other languages, from TMDB
+    python -m medialib audit-head [--check FILE] # the audit chain's head as JSON (D94), or compare one kept earlier
 """
 import argparse
 import sys
@@ -71,6 +72,9 @@ def main(argv=None):
     ti = sub.add_parser("titles", help="English, Italian and Danish titles of the movies and series, from TMDB"
                                        " (dry run unless --apply; needs the TMDB key)")
     ti.add_argument("--apply", action="store_true")
+    ah = sub.add_parser("audit-head", help="print the audit chain's head as JSON {id, hash, count} (kept with each dump);"
+                                           " --check FILE: is the head kept in FILE still there? (exit 1 if not)")
+    ah.add_argument("--check", metavar="FILE", help="a head printed earlier ('-' = stdin)")
     a = ap.parse_args(argv)
     cfg = config.from_env(**({"db_name": a.db} if a.db else {}))
     if a.cmd == "bootstrap":
@@ -132,6 +136,29 @@ def main(argv=None):
             subjects = categories.subjects_online(service.make(cfg.media_dir))
         with db.connect(cfg, db.ROLE_APP) as conn:
             categories.run(conn, subjects, apply=a.apply, out_dir=a.out)
+    elif a.cmd == "audit-head":
+        import json
+        from . import audit_head, db
+        kept = None
+        if a.check:
+            try:
+                if a.check == "-":
+                    kept = json.load(sys.stdin)
+                else:
+                    with open(a.check, encoding="utf-8") as fh:
+                        kept = json.load(fh)
+            except (OSError, ValueError):
+                kept = None
+            if not audit_head.valid(kept):
+                print("not an audit head: " + a.check, file=sys.stderr)
+                return 2
+        with db.connect(cfg, db.ROLE_APP) as conn:
+            if not kept:
+                print(json.dumps(audit_head.read(conn)))
+                return 0
+            ok, detail = audit_head.compare(kept, audit_head.read(conn, kept["id"]))
+        print(("ok: " if ok else "FAIL: ") + detail)
+        return 0 if ok else 1
     elif a.cmd == "purge-trash":
         from . import db
         from .web import writes

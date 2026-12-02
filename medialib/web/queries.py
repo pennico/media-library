@@ -468,6 +468,10 @@ def stats(ro, kind="book"):
     }
 
 
+# an hourly feed whose last ok run is older than this is late: the health check fails, the Sync page's pill warns
+FEED_LATE_H = 3
+
+
 def reading_apps(conn):
     """Readest (synced documents, OPDS books) and the Joplin feed, for the console."""
     from ..feeds import kosync
@@ -498,6 +502,7 @@ def reading_apps(conn):
         "lists": {
             "lastRun": {"at": iso(lrun["finished_at"] or lrun["started_at"]), "status": lrun["status"],
                         "summary": lrun["summary"]} if lrun else None,
+            "lateAfterHours": FEED_LATE_H,
             "lines": [{"note": r["note_id"], "line": r["line"], "list": r["list"], "state": r["state"], "how": r["how"],
                        "problem": r["problem"], "candidates": r["candidates"], "since": iso(r["first_seen"]),
                        "item": r["item"], "itemTitle": r["item_title"]} for r in lines],
@@ -507,6 +512,7 @@ def reading_apps(conn):
         "joplin": {
             "lastRun": {"at": iso(run["finished_at"] or run["started_at"]), "status": run["status"],
                         "summary": run["summary"]} if run else None,
+            "lateAfterHours": FEED_LATE_H,
             "synced": synced,
             "unclear": [{"title": u["title"], "kind": u["kind"], "problem": u["problem"],
                          "candidates": u["candidates"], "seen": iso(u["seen_at"])} for u in unclear],
