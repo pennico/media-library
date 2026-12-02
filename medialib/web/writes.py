@@ -860,7 +860,9 @@ def attach_file(conn, login, pid, tmp_path, sha, media_dir):
         raise BadRequest("only books take ebook files")
     dup = conn.execute("""SELECT i.title FROM catalog.edition_file f JOIN catalog.edition e ON e.id = f.edition_id
                            JOIN catalog.media_item i ON i.id = e.work_id
-                          WHERE f.sha256 = %s AND f.deleted_at IS NULL""", (sha,)).fetchone()
+                          WHERE f.sha256 = %s AND f.deleted_at IS NULL
+                            AND NOT (f.storage = 'cwa' AND f.edition_id = %s)""",   # the copy CWA had: this replaces it
+                       (sha, ids["edition_id"])).fetchone()
     if dup:
         raise BadRequest("this file is already in the library (\"{}\")".format(dup["title"]))
     rel = "files/{}/{}.epub".format(sha[:2], sha)
@@ -871,10 +873,10 @@ def attach_file(conn, login, pid, tmp_path, sha, media_dir):
         os.chmod(dest, 0o640)
     md5 = files.kosync_partial_md5(dest)
     with tx(conn, login):
+        retire_cwa_files(conn, ids["edition_id"])        # first: a CWA row of this very file holds the same (unique) checksums
         conn.execute("INSERT INTO catalog.edition_file (edition_id, format, storage, rel_path, size_bytes, sha256, kosync_md5, added_at)"
                      " VALUES (%s, 'epub', 'store', %s, %s, %s, %s, now())",
                      (ids["edition_id"], rel, os.path.getsize(dest), sha, md5))
-        retire_cwa_files(conn, ids["edition_id"])
 
 
 def retire_cwa_files(conn, edition_id):
@@ -961,7 +963,10 @@ def purge_now(conn, login, pid, media_dir):
 
 
 def purge_trash(conn, media_dir, days=TRASH_DAYS, apply=False, log=print):
-    """Everything in the trash for longer than `days` goes for good (cron, daily)."""
+    """Everything in the trash for longer than `days` goes for good (cron, daily); 0 empties the trash. People
+    no one credits wait at least a day whatever `days` says (catalog.purge_people: an Undo may still need them)."""
+    if days < 0:
+        raise ValueError("days cannot be negative")
     rows = conn.execute("SELECT id, title, deleted_at FROM catalog.media_item WHERE deleted_at < now() - make_interval(days => %s)"
                         " AND kind IN ('book', 'movie', 'series') ORDER BY deleted_at", (days,)).fetchall()
     for r in rows:
@@ -971,7 +976,7 @@ def purge_trash(conn, media_dir, days=TRASH_DAYS, apply=False, log=print):
                                                             r["deleted_at"]))
     if not rows:
         log("nothing in the trash older than {} days".format(days))
-    purge_leftovers(conn, days, apply, log)
+    purge_leftovers(conn, max(days, 1), apply, log)
     return len(rows)
 
 

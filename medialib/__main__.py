@@ -24,6 +24,13 @@ import sys
 from . import bootstrap, config, migrate
 
 
+def days_arg(value):
+    n = int(value)
+    if n < 0:
+        raise argparse.ArgumentTypeError("days cannot be negative")
+    return n
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="medialib", description=__doc__.split("\n\n")[0])
     ap.add_argument("--db", help="database name (default MEDIALIB_DB_NAME or medialib)")
@@ -72,7 +79,7 @@ def main(argv=None):
                                               " list the ones that change (dry run unless --apply)")
     ss.add_argument("--apply", action="store_true", help="write (default: list what would change)")
     t = sub.add_parser("purge-trash", help="delete for good what is in the trash for longer than --days (dry run unless --apply)")
-    t.add_argument("--days", type=int, default=30)
+    t.add_argument("--days", type=days_arg, default=30, help="0 empties the trash")
     t.add_argument("--apply", action="store_true")
     td = sub.add_parser("test-data", help="made-up books, movies and series in the Test section (or --remove them)")
     td.add_argument("--remove", action="store_true", help="delete every item in the Test section for good")
