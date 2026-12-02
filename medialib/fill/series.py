@@ -24,7 +24,7 @@ import dataclasses
 import re
 import urllib.parse
 
-from .. import text
+from .. import lease, text
 from . import providers as P
 
 MAX_NUMBER = 99
@@ -351,6 +351,7 @@ def suggest(conn, finder, items, client, extra=None):
     from .service import FillError
     from .. import db
     lib, results, refs, looked, error, left = None, {}, {}, [], None, []
+    lease.release(conn)                     # the lookups run without a pooled connection held
     for k, b in enumerate(items):
         if b["grouped"]:
             looked.append(b["pid"])
@@ -373,6 +374,7 @@ def suggest(conn, finder, items, client, extra=None):
             continue
         if lib is None:
             lib = books(conn)
+            lease.release(conn)
         for item, n, title in members_of(lib, works):
             sibling.setdefault(item, []).append(Found(f.name, n, "openlibrary", "series", ref,
                                                       "{} #{}".format(f.name, n) if n is not None else f.name))
