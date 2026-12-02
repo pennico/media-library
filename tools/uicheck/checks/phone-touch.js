@@ -107,12 +107,18 @@ const clearPicks = p => p.evaluate(() => { st.sel.clear(); selChanged(); });
     const B = await p.evaluate(() => { const out = {}; for (const e of document.querySelectorAll('#bulkbar button')) { const r = e.getBoundingClientRect(); if (r.width) out[e.dataset.bulk || e.id] = [Math.round(r.width), Math.round(r.height)]; }
       const rs = document.querySelector('#boards .rowsel'); let hit = null;
       if (rs) { rs.scrollIntoView({block: 'center'}); const r = rs.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
-        hit = {size: [Math.round(r.width), Math.round(r.height)], pts: [[cx + 19, cy], [cx, cy - 19], [cx, cy + 19]].map(([x, y]) => document.elementFromPoint(x, y) === rs)}; }
+        hit = {size: [Math.round(r.width), Math.round(r.height)], pts: [[cx + 19, cy], [cx, cy - 19], [cx, cy + 19]].map(([x, y]) => document.elementFromPoint(x, y) === rs)};
+        // the first card of that row keeps the taps on its cover and its title (the toggle's tap grows beside them)
+        const card = document.getElementById('grid').children[0], cov = card?.querySelector('.cov'), t = card?.querySelector('.t');
+        if (cov && t) { const c = cov.getBoundingClientRect(), tt = t.getBoundingClientRect();
+          hit.card = [[c.left + 2, c.bottom - 3], [c.left + 8, c.bottom - 10], [c.left + 20, c.bottom - 6], [tt.left + 3, tt.top + 4], [tt.left + 14, tt.top + 8]]
+            .map(([x, y]) => card.contains(document.elementFromPoint(x, y))); } }
       return {btns: out, hit}; });
     const bsmall = Object.entries(B.btns).filter(([k, [w, h]]) => h < 44 || w < 44).map(([k, v]) => k + ' ' + JSON.stringify(v));
     if (touch) {
       ok(!bsmall.length, `${tag}: every button of the selection bar is at least 44 x 44: ${bsmall.join(', ') || 'all'}`);
       ok(B.hit && B.hit.pts.every(Boolean), `${tag}: a shelf row's toggle takes a tap within 44 px ${JSON.stringify(B.hit)}`);
+      ok(B.hit && B.hit.card?.length && B.hit.card.every(Boolean), `${tag}: a tap on the first cover of a row or on its title goes to that book, not to the row's toggle ${JSON.stringify(B.hit?.card)}`);
     } else {
       ok(B.btns.status[1] < 32 && (!B.hit || B.hit.size[1] < 30), `${tag}: with a mouse the selection bar and the row toggles keep their size ${JSON.stringify({s: B.btns.status, r: B.hit?.size})}`);
     }

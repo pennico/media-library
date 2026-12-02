@@ -251,9 +251,10 @@ h2 .count { font-size: 12.5px; font-weight: 500; color: var(--muted); margin-lef
 table.list { border-collapse: collapse; width: 100%; font-size: 13px; }
 table.list th, table.list td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
 table.list td.wrap { white-space: normal; min-width: 180px; }
-/* Readest's synced books: a fixed layout, so the long titles in "Which book is this?" cannot widen the table */
+/* Readest's synced books: a fixed layout, so the long titles in "Which book is this?" cannot widen the table (and a long
+   word wraps in its cell) */
 table.list.docs { table-layout: fixed; } table.list.docs th.num { width: 76px; } table.list.docs th.wide-only { width: 120px; }
-table.list.docs td:not(.wrap) { overflow: hidden; text-overflow: ellipsis; } table.list.docs td.wrap .mono { overflow-wrap: anywhere; }
+table.list.docs td:not(.wrap) { overflow: hidden; text-overflow: ellipsis; } table.list.docs td.wrap { overflow-wrap: anywhere; }
 table.list th { font-weight: 600; color: var(--muted); font-size: 12px; background: var(--sunk); position: sticky; top: 0; user-select: none; }
 table.list th button { border: 0; background: none; padding: 0; font: inherit; color: inherit; }
 table.list th[aria-sort] button { color: var(--fg); }
@@ -449,7 +450,10 @@ table.tv td.num, table.tv th.num { text-align: right; font-variant-numeric: tabu
   .btn, .chip, .segsmall button, .xbtn, .toast button, table.list .ltitle, select, .toolbar input[type=search] { min-height: 44px; }
   .xbtn, .toast button, .bulkbar button, #sortdir, #shuffle { min-width: 44px; }
   details summary { min-height: 44px; padding-block: 12px; }
-  .rowsel::before { content: ""; position: absolute; inset: -11px; }            /* the row toggle stays small on the board, its tap is 45 px */
+  /* the row toggle stays small on the board, its tap is 45 px: tall left of the covers, wide along the board under
+     the first one, never on that cover or its title */
+  .rowsel::before, .rowsel::after { content: ""; position: absolute; }
+  .rowsel::before { inset: -13px 9px -13px -13px; } .rowsel::after { inset: -1px -13px 2px -13px; }   /* from its padding box */
   table.list .lhit { display: grid; place-items: center; min-width: 44px; min-height: 44px; margin: -6px -10px; cursor: pointer; }
 }
 @media (max-width: 760px) {

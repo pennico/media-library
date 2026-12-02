@@ -141,7 +141,9 @@ const inside = (r, box, slack = 1) => r.left >= box.left - slack && r.right <= b
       await p.evaluate(() => refresh());
     }
     docs = [{document: DOC, percentage: 42, device: 'Test device', updated: ago(1), firstSeen: ago(30), item: null, title: null, how: null,
-      appTitle: 'Test · A document from elsewhere', appAuthors: 'Test Author'}];
+      appTitle: 'Test · A document from elsewhere', appAuthors: 'Test Author'},
+      {document: 'e'.repeat(32), percentage: 37, device: 'Test device', updated: ago(2), firstSeen: ago(30), item: null, title: null, how: null,
+        appTitle: 'Test_A_Long_File_Name_Without_Any_Spaces_In_It_From_Elsewhere_2024', appAuthors: ''}];
     await sync('readest');
     const T = await p.evaluate(doc => {
       const box = document.querySelector('#v-sync .listbox'), tab = box?.querySelector('table'), sel = document.getElementById('ld-' + doc);
@@ -156,6 +158,12 @@ const inside = (r, box, slack = 1) => r.left >= box.left - slack && r.right <= b
     ok(T && inside(T.sel, T.box) && inside(T.link, T.box) && T.ths.every(h => inside(h, T.box)),
       `${tag} readest: the picker, Link and every column heading are inside the card ${JSON.stringify(T && {sel: T.sel, link: T.link, ths: T.ths})}`);
     ok(T && T.page <= T.vw + 1, `${tag} readest: nothing sideways on the page`);
+    // a title with no spaces stays inside its cell, off the Progress column
+    const W = await p.evaluate(() => { const td = [...document.querySelectorAll('#v-sync table.docs td.wrap')].find(x => x.textContent.includes('Test_A_Long_File_Name'));
+      if (!td) return null; const n = [...td.childNodes].find(x => x.nodeType === 3 && x.textContent.includes('Test_A_Long')), rg = document.createRange(); rg.selectNodeContents(n);
+      const t = rg.getBoundingClientRect(), c = td.getBoundingClientRect(), num = td.nextElementSibling.getBoundingClientRect();
+      return {text: Math.round(t.right), cell: Math.round(c.right), progress: Math.round(num.left)}; });
+    ok(W && W.text <= W.cell + 1 && W.text <= W.progress + 1, `${tag} readest: a long title with no spaces stays in its cell, off Progress ${JSON.stringify(W)}`);
     if (first) {
       ok(await p.evaluate(doc => { const s = document.getElementById('ld-' + doc); s.selectedIndex = s.options.length - 1; return !!s.value; }, DOC), `${tag} readest: a book can be picked`);
     }
