@@ -189,7 +189,7 @@ TITLES = [
     ("deleted_by_owner", "Deleted by you (in the trash, or for good): not brought back"),
     ("unlogged_to_planned", "Yamtrack items with no log entry, imported as to read / to watch (owner answer)"),
     ("cwa_only_to_planned", "CWA books missing from Yamtrack, imported as to read (owner answer)"),
-    ("superseded", "Older Yamtrack editions kept as extra editions of the logged book"),
+    ("superseded", "Older Yamtrack editions of a logged book (an extra edition only when the book has no CWA edition)"),
     ("cwa_duplicates", "Several CWA records for one book"),
     ("authors_differ", "Yamtrack notes 'By:' differs from CWA's authors (CWA used; check for translators/typos)"),
     ("no_author", "No author anywhere (fill in the console or with the metadata fill)"),
