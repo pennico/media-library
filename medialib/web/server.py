@@ -143,6 +143,7 @@ class App:
         self.backup_dir = os.environ.get("MEDIALIB_BACKUP_DIR", "")
         self.audit_verified = None
         self.health_lock = threading.Lock()
+        self.revision = read_revision()
 
     def library_bytes(self):
         """/api/library, built again only when something changed: every table it reads is audited, so the
@@ -473,7 +474,8 @@ def make_handler(app):
             except (psycopg.Error, psycopg.OperationalError) as e:
                 return self.send(503, {"ok": False, "error": type(e).__name__})
             ok = v == app.expected_version
-            return self.send(200 if ok else 503, {"ok": ok, "schema": v, "expected": app.expected_version})
+            return self.send(200 if ok else 503, {"ok": ok, "schema": v, "expected": app.expected_version,
+                                                  "revision": app.revision})
 
         def send_health(self):
             res = health(app)
@@ -1000,10 +1002,9 @@ def health(app):
             add("page checksums on", q("SHOW data_checksums")["data_checksums"] == "on", "data_checksums")
             fails = q("SELECT coalesce(sum(checksum_failures), 0) AS n FROM pg_stat_database")["n"]
             add("no checksum failures", fails == 0, "{} failures".format(fails))
-            a = q("SELECT archived_count, last_archived_time, failed_count, last_failed_time FROM pg_stat_archiver")
-            recent_fail = a["last_failed_time"] and (not a["last_archived_time"] or a["last_failed_time"] > a["last_archived_time"])
-            add("WAL archiving", not recent_fail, "{} archived, last {}; {} failures".format(
-                a["archived_count"], a["last_archived_time"], a["failed_count"]))
+            a = q("SELECT archived_count, last_archived_time, failed_count, last_failed_time, now() AS now,"
+                  " greatest(stats_reset, pg_postmaster_start_time()) AS counting_since FROM pg_stat_archiver")
+            add("WAL archiving", *wal_archiving(q("SHOW archive_mode")["archive_mode"], a))
             drift = [r["collname"] for r in conn.execute(
                 "SELECT c.collname FROM pg_collation c JOIN pg_namespace n ON n.oid = c.collnamespace"
                 " WHERE n.nspname = 'catalog' AND c.collversion IS DISTINCT FROM pg_collation_actual_version(c.oid)")]
@@ -1021,12 +1022,14 @@ def health(app):
             j = q("SELECT status, extract(epoch FROM now() - coalesce(finished_at, started_at)) / 3600 AS age"
                   " FROM ingest.run WHERE tool = 'joplin' AND mode = 'apply' ORDER BY id DESC LIMIT 1")
             if j:      # only once the feed is set up
-                add("Joplin feed ran ok < 3 h ago", j["status"] == "ok" and j["age"] < 3,
+                late = queries.FEED_LATE_H
+                add("Joplin feed ran ok < {} h ago".format(late), j["status"] == "ok" and j["age"] < late,
                     "{} {:.1f} h ago".format(j["status"], j["age"]))
             j = q("SELECT status, extract(epoch FROM now() - coalesce(finished_at, started_at)) / 3600 AS age"
                   " FROM ingest.run WHERE tool = 'joplin_lists' AND mode = 'apply' ORDER BY id DESC LIMIT 1")
             if j:      # the To watch / To read lists (D73), once set up
-                add("Joplin lists ran ok < 3 h ago", j["status"] == "ok" and j["age"] < 3,
+                late = queries.FEED_LATE_H
+                add("Joplin lists ran ok < {} h ago".format(late), j["status"] == "ok" and j["age"] < late,
                     "{} {:.1f} h ago".format(j["status"], j["age"]))
     except psycopg.Error as e:
         add("database reachable", False, type(e).__name__)
@@ -1047,7 +1050,47 @@ def health(app):
         except (OSError, ValueError):
             add("restore test ok and < 8 days", False, "not run yet")
     return {"ok": all(c["ok"] for c in checks), "checks": checks,
-            "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+            "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "revision": app.revision}
+
+
+WAL_STALE_H = 2     # DESIGN.md §5.8: a segment archived in the last 2 h, twice archive_timeout (1 h)
+
+
+def wal_archiving(mode, a):
+    """The archiver's health (DESIGN.md §5.8): archive_mode on, no failure after the last segment archived, and a
+    segment archived in the last WAL_STALE_H hours (archive_timeout closes one every hour while anything is written,
+    and the hourly feeds write). Until the first segment since the server started or its statistics were reset, that
+    start counts as the last success. mode: SHOW archive_mode; a: the pg_stat_archiver row with the server's now()
+    and counting_since. -> (ok, detail)"""
+    last = a["last_archived_time"]
+    detail = "{} archived, last {}; {} failures".format(a["archived_count"], last, a["failed_count"])
+    if mode not in ("on", "always"):
+        return False, "archive_mode is {}: no WAL is archived, so no point-in-time restore".format(mode)
+    if a["last_failed_time"] and (not last or a["last_failed_time"] > last):
+        return False, detail + "; the last attempt failed"
+    since = last or a["counting_since"]
+    if since is None or (a["now"] - since).total_seconds() > WAL_STALE_H * 3600:
+        return False, detail + "; nothing archived for over {} h".format(WAL_STALE_H)
+    return True, detail
+
+
+REVISION_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "REVISION")
+
+
+def read_revision(env=None, path=REVISION_FILE):
+    """The revision this code is, for /healthz and /api/health: MEDIALIB_REVISION, else the first line of
+    medialib/REVISION (the deploy writes it next to the code it builds), else "unknown". At most 100 printable
+    characters."""
+    env = os.environ if env is None else env
+    value = env.get("MEDIALIB_REVISION", "").strip()
+    if not value:
+        try:
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                value = fh.readline().strip()
+        except OSError:
+            value = ""
+    value = "".join(ch for ch in value if ch.isprintable())[:100].strip()
+    return value or "unknown"
 
 
 def serve(cfg, host="0.0.0.0", port=8099, log=print, **kw):
