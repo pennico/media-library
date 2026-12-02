@@ -20,7 +20,7 @@ import tempfile
 import threading
 import time
 
-from PIL import Image
+from PIL import Image, JpegImagePlugin
 
 from . import outbound
 
@@ -49,8 +49,37 @@ def decode_bytes(im):
     return im.width * im.height * per
 
 
-def _heavy(im):
-    return _HEAVY if decode_bytes(im) > HEAVY_BYTES else contextlib.nullcontext()
+def coefficient_bytes(im):
+    """Memory libjpeg keeps for a JPEG in several scans (progressive, or a first scan without every component): the
+    DCT coefficients of the whole picture at full size, 2 bytes each, until the last scan, whatever the draft scale
+    (about 6 bytes a pixel at 4:4:4, 3 at 4:2:0). 0 for a JPEG of one scan and other formats. Call it right after
+    Image.open, before draft(): it reads the full size and the scan header Pillow has just read past."""
+    if not isinstance(im, JpegImagePlugin.JpegImageFile) or not im.info.get("progressive") and _one_scan(im):
+        return 0
+    width, height = im.size
+    hmax, vmax = max([c[1] for c in im.layer] + [1]), max([c[2] for c in im.layer] + [1])
+    blocks = sum(-(-width * h // (hmax * 8)) * -(-height * v // (vmax * 8)) for _, h, v, _ in im.layer)
+    return blocks * 64 * 2
+
+
+def _one_scan(im):
+    """True when the JPEG's first scan holds every component, so libjpeg decodes it as it reads. Pillow's reader
+    stops right after that scan's header (FF DA, length, component count, 2 bytes a component, 3 more): it is read
+    back from there, and anything else counts as several scans."""
+    fp, at = im.fp, im.fp.tell()
+    try:
+        for n in range(1, 5):
+            if at >= 8 + 2 * n:
+                fp.seek(at - 8 - 2 * n)
+                if fp.read(5) == b"\xff\xda" + (6 + 2 * n).to_bytes(2, "big") + bytes([n]):
+                    return n == len(im.layer)
+        return False
+    finally:
+        fp.seek(at)
+
+
+def _heavy(cost):
+    return _HEAVY if cost > HEAVY_BYTES else contextlib.nullcontext()
 
 
 def inspect(data):
@@ -76,7 +105,8 @@ def inspect(data):
 
 def _check_pixels(im):
     """Refuse what could not be decoded safely: above MAX_PIXELS, or a full decode above DECODE_BYTES. A JPEG
-    above STORE_PIXELS is decoded at half size to be scaled down (draft), so that is what it costs."""
+    above STORE_PIXELS is decoded at half size to be scaled down (draft), so that is what it costs, plus the
+    full-size coefficients of a JPEG in several scans."""
     width, height = im.size
     if width * height > MAX_PIXELS:
         raise CoverError("too many pixels ({}x{}, {:.0f} MP; the limit is {} MP)".format(
@@ -84,8 +114,10 @@ def _check_pixels(im):
     cost = decode_bytes(im)
     if im.format == "JPEG" and width * height > STORE_PIXELS:
         cost //= 4
-    if cost > DECODE_BYTES:
-        raise CoverError("too many pixels for a {} ({}x{}): save it as a JPEG or smaller".format(im.format, width, height))
+    coefficients = coefficient_bytes(im)
+    if cost + coefficients > DECODE_BYTES:
+        raise CoverError("too many pixels for a {}{} ({}x{}): save it as a {}JPEG or smaller".format(
+            "progressive " if coefficients else "", im.format, width, height, "baseline " if coefficients else ""))
 
 
 def _shrink(data, fmt):
@@ -94,9 +126,10 @@ def _shrink(data, fmt):
     half size (draft), anything else is reduced 2x2 without a full-size copy."""
     with Image.open(io.BytesIO(data), formats=(fmt,)) as im:
         half = ((im.width + 1) // 2, (im.height + 1) // 2)
+        coefficients = coefficient_bytes(im)
         if fmt == "JPEG":
             im.draft(None, half)
-        if decode_bytes(im) > DECODE_BYTES:                 # a JPEG the draft could not halve
+        if decode_bytes(im) + coefficients > DECODE_BYTES:  # a JPEG the draft could not halve
             raise CoverError("too many pixels to scale down ({}x{} {})".format(im.width, im.height, fmt))
         keep = {k: im.info[k] for k in ("exif", "icc_profile") if im.info.get(k)}
         with _HEAVY:
@@ -217,10 +250,12 @@ def make_thumb(src, dest, width):
     with im:
         width = min(width, im.width)
         h = max(1, round(im.height * width / im.width))
+        coefficients = coefficient_bytes(im)     # full size: the draft does not shrink them
         im.draft("RGB", (width, h))          # a JPEG is decoded at 1/2..1/8 scale, never below the size wanted
-        if im.width * im.height > MAX_PIXELS or decode_bytes(im) > DECODE_BYTES:
+        cost = decode_bytes(im) + coefficients
+        if im.width * im.height > MAX_PIXELS or cost > DECODE_BYTES:
             raise CoverError("too many pixels to make a thumbnail ({}x{} {})".format(im.width, im.height, im.format))
-        with _heavy(im):
+        with _heavy(cost):
             if im.mode != "RGB":
                 im = im.convert("RGB")
             im = im.resize((width, h), Image.Resampling.LANCZOS, reducing_gap=3.0)
