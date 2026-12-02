@@ -131,6 +131,17 @@ def test_a_date_read_wins_over_to_read_and_reading(c, app):
     assert d["status"] == "dropped" and finished(d) == ["2023-02-03"]
     d = detail(c, read)
     assert d["status"] == "completed" and finished(d) == ["2023-01-01"] and len(d["readings"]) == 1
+    # a date before the open reading started is of an earlier reading: the open one goes on (Read finishes it today)
+    later = [book(app) for _ in range(2)]
+    for pid in later:
+        assert c.call("POST", "api/items/" + pid + "/status", {"status": "in_progress", "date": "2023-01-01"})[0] == 200
+    s, r = c.call("POST", "api/items/batch", {"rows": [{"id": later[0], "ended": "2022-05-06"},
+                                                         {"id": later[1], "ended": "2022-05-06", "status": "completed"}]})
+    assert s == 200 and r["done"] == 2, r["errors"]
+    d = detail(c, later[0])
+    assert d["status"] == "in_progress" and finished(d) == ["2022-05-06"] and len(d["readings"]) == 2
+    d = detail(c, later[1])
+    assert d["status"] == "completed" and finished(d) == ["2022-05-06", datetime.date.today().isoformat()]
     # Edit all… the same
     other = book(app)
     s, r = c.call("POST", "api/bulk", {"items": [other], "action": "edit", "fields": {"ended": "2021-06-07", "status": "planned"}})
