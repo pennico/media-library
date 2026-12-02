@@ -745,18 +745,27 @@ def upload_cover(conn, login, pid, data, store, note="uploaded by you"):
 
 
 def check_epub(path):
-    """A real EPUB: a zip whose first entry 'mimetype' says application/epub+zip."""
+    """A real EPUB: a zip whose first entry 'mimetype' says application/epub+zip. Read with bounds (an upload is
+    untrusted): at most 64 bytes of 'mimetype', and epubmeta.open_zip refuses a zip of too many entries."""
     import zipfile
+    import zlib
+    from .. import epubmeta
     try:
-        with zipfile.ZipFile(path) as z:
-            names = z.namelist()
-            if not names or names[0] != "mimetype":
+        with epubmeta.open_zip(path) as z:
+            infos = z.infolist()
+            if not infos or infos[0].filename != "mimetype":
                 raise BadRequest("not an EPUB (the first entry must be 'mimetype')")
-            if z.read("mimetype").strip() != b"application/epub+zip":
+            if infos[0].file_size > 64:
                 raise BadRequest("not an EPUB (wrong mimetype)")
-            if "META-INF/container.xml" not in names:
+            with z.open(infos[0]) as fh:
+                mimetype = fh.read(65)
+            if mimetype.strip() != b"application/epub+zip":     # some tools end it with a line break
+                raise BadRequest("not an EPUB (wrong mimetype)")
+            if "META-INF/container.xml" not in z.namelist():
                 raise BadRequest("not an EPUB (META-INF/container.xml is missing)")
-    except zipfile.BadZipFile:
+    except epubmeta.EpubError as e:
+        raise BadRequest(str(e)) from None
+    except (zipfile.BadZipFile, NotImplementedError, zlib.error, EOFError):
         raise BadRequest("not an EPUB (not a zip file)") from None
 
 
