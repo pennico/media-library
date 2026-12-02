@@ -699,8 +699,7 @@ def make_handler(app):
                 with app.pool.connection() as conn:
                     writes.upload_cover(conn, login, pid, data, app.store)
                     return self.send(200, queries.detail(conn, pid))
-            tmpdir = os.path.join(app.cfg.media_dir, "tmp")
-            os.makedirs(tmpdir, exist_ok=True)
+            tmpdir = self.tmpdir()
             fd, tmp = tempfile.mkstemp(dir=tmpdir, prefix="upload-")
             h, left = hashlib.sha256(), n
             try:
@@ -719,6 +718,19 @@ def make_handler(app):
                 if os.path.exists(tmp):
                     os.remove(tmp)
 
+        def tmpdir(self):
+            """media/tmp, without what an unfinished add (epub-*) or an upload cut off by a restart (upload-*)
+            left there more than 2 hours ago."""
+            tmpdir = os.path.join(app.cfg.media_dir, "tmp")
+            os.makedirs(tmpdir, exist_ok=True)
+            for old in glob.glob(os.path.join(tmpdir, "epub-*")) + glob.glob(os.path.join(tmpdir, "upload-*")):
+                try:
+                    if time.time() - os.path.getmtime(old) > 2 * 3600:
+                        os.remove(old)
+                except OSError:                     # gone meanwhile (another request swept it)
+                    pass
+            return tmpdir
+
         def receive(self, prefix, limit):
             """Stream the request body into media/tmp; returns (path, sha256)."""
             n = int(self.headers.get("Content-Length", "0") or 0)
@@ -726,11 +738,7 @@ def make_handler(app):
                 raise writes.BadRequest("empty upload")
             if n > limit:
                 raise writes.BadRequest("too large: the limit is {} MB".format(limit // (1024 * 1024)))
-            tmpdir = os.path.join(app.cfg.media_dir, "tmp")
-            os.makedirs(tmpdir, exist_ok=True)
-            for old in glob.glob(os.path.join(tmpdir, "epub-*")):           # unfinished adds
-                if time.time() - os.path.getmtime(old) > 2 * 3600:
-                    os.remove(old)
+            tmpdir = self.tmpdir()
             fd, tmp = tempfile.mkstemp(dir=tmpdir, prefix=prefix)
             h, left = hashlib.sha256(), n
             try:
