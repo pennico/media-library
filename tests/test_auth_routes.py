@@ -195,6 +195,28 @@ def test_lock_ends_every_copy_of_the_unlock_and_survives_a_restart(fresh, monkey
     assert again.session_until(other) is not None
 
 
+# ------------------------------------------------------- the password lockout's message
+
+def test_lockout_says_how_long_and_mentions_passkeys_only_when_there_are_some(fresh, monkeypatch):
+    site = fresh
+    msgs = [call(site, "POST", "api/unlock", {"password": "wrong"}) for _ in range(auth_mod.MAX_FAILS)]
+    assert [m[0] for m in msgs] == [401] * auth_mod.MAX_FAILS
+    assert msgs[0][1]["error"] == "Wrong password." and msgs[1][1]["error"] == "Wrong password."
+    assert msgs[2][1]["error"] == "Wrong password (2 tries left)." and msgs[3][1]["error"] == "Wrong password (1 try left)."
+    assert "Try again in 10 min" in msgs[4][1]["error"]
+    s, r, _ = call(site, "POST", "api/unlock", {"password": PASSWORD})
+    assert s == 429 and r["error"] == "Too many wrong passwords. Try again in 10 min." and 590 <= r["retryAfter"] <= 600
+    later(monkeypatch, 270)
+    s, r, _ = call(site, "POST", "api/unlock", {"password": PASSWORD})
+    assert s == 429 and "Try again in 6 min." in r["error"] and "Touch ID" not in r["error"]
+    (site["tmp"] / "passkeys.json").write_text(json.dumps([{"id": "made-up", "x": "1", "y": "2"}]))
+    try:
+        s, r, _ = call(site, "POST", "api/unlock", {"password": PASSWORD})
+        assert s == 429 and r["error"].endswith("Try again in 6 min, or use Touch ID / Face ID.")
+    finally:
+        os.remove(site["tmp"] / "passkeys.json")
+
+
 # ------------------------------------------------------- reading apps
 
 def kosync(site, path, user=USER, key=KEY, method="GET", body=None, **headers):

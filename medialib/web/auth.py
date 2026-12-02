@@ -238,6 +238,21 @@ class Auth:
         with self._lock:
             self._fails.append(time.time())
 
+    def lock_left(self):
+        """Seconds until the password may be tried again (0: it may now): until enough failures of the sliding
+        window have aged out of it, from the oldest one that counts."""
+        now = time.time()
+        with self._lock:
+            self._fails[:] = [t for t in self._fails if now - t < FAIL_WINDOW_S]
+            if len(self._fails) < MAX_FAILS:
+                return 1 if self._inflight and len(self._fails) + self._inflight >= MAX_FAILS else 0
+            return max(1, math.ceil(sorted(self._fails)[-MAX_FAILS] + FAIL_WINDOW_S - now))
+
+    def fails_in_window(self):
+        now = time.time()
+        with self._lock:
+            return sum(1 for t in self._fails if now - t < FAIL_WINDOW_S)
+
     def begin_try(self):
         """Check the lockout and reserve one try in one step (tries still being checked count as failures);
         False = locked out. Every True must be followed by `end_try`."""

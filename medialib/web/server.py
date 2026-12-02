@@ -49,7 +49,6 @@ MAX_EBOOK = 500 * 1024 * 1024
 SUGGEST_BATCH = 10                     # books per Suggest series request (D84): one or two Open Library requests each
 THUMB_WIDTHS = (160, 320, 480, 640)      # the shelf picks one for the cover's size and the screen (srcset)
 LIB_TTL = 30                              # seconds a built /api/library answer is reused while nothing changed
-LOCKED = "Too many wrong passwords. Try again in 10 minutes, or use Touch ID / Face ID."
 SHA_RE = re.compile(r"^/thumbs/([0-9a-f]{64})-(\d+)\.jpg$")
 COVER_RE = re.compile(r"^/covers/([0-9a-f]{2})/([0-9a-f]{64})\.(jpg|png|webp)$")
 UUID = r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"
@@ -87,6 +86,13 @@ def gzip_cached(data, key=None):
             _gz_cache.clear()
         _gz_cache[key] = out
     return out
+
+
+def lock_message(app):
+    """The password lockout, with the time left; Touch ID / Face ID only when a passkey can unlock instead."""
+    left = app.auth.lock_left() or auth_mod.FAIL_WINDOW_S
+    alt = ", or use Touch ID / Face ID" if app.auth.passkeys_available() and app.auth.load_passkeys() else ""
+    return "Too many wrong passwords. Try again in {} min{}.".format(max(1, -(-left // 60)), alt), left
 
 
 class CountingReader:
@@ -956,20 +962,26 @@ def make_handler(app):
 
         def unlock(self, req):
             """Five wrong passwords in ten minutes lock the password, not the passkeys (owner 2026-11-08)."""
-            if app.auth.locked_out():
-                return self.error(429, LOCKED)
             if not app.auth.password_available():
                 return self.error(503, "No password is set up for this console.")
-            if not app.auth.begin_try():
-                return self.error(429, LOCKED)
+            if app.auth.locked_out() or not app.auth.begin_try():
+                return self.locked()
             ok = False
             try:
                 ok = app.auth.check_password(req.get("password", ""))
             finally:
                 app.auth.end_try(ok)
             if not ok:
-                return self.error(401, "Wrong password.")
+                if app.auth.locked_out():
+                    return self.error(401, "Wrong password. " + lock_message(app)[0])
+                left = auth_mod.MAX_FAILS - app.auth.fails_in_window()
+                return self.error(401, "Wrong password." if left > auth_mod.MAX_FAILS - 3 else
+                                  "Wrong password ({} {} left).".format(left, "try" if left == 1 else "tries"))
             return self.start()
+
+        def locked(self):
+            msg, left = lock_message(app)
+            return self.send(429, {"error": msg, "retryAfter": left})
 
         def passkey_login(self, req):
             """Not held back by the password lockout, and a refusal does not count towards it: each try needs a
