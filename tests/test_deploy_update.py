@@ -1,0 +1,225 @@
+"""deploy/update.sh: deploy only revisions on origin/main, a pre-update dump first, REVISION written, app.prev
+kept, /healthz checked, and --rollback. Git runs on throwaway repositories in tmp_path; docker and curl are
+stubs first on PATH that write down what they were asked."""
+import os
+import pathlib
+import subprocess
+
+import pytest
+
+SCRIPT = pathlib.Path(__file__).resolve().parent.parent / "deploy" / "update.sh"
+
+DUMPER = """#!/usr/bin/env bash
+# a made-up backup-dump.sh: notes how it was called and what the install looked like then
+set -eu
+{ echo "dump $*"; [ -e app.new ] && echo "app.new existed"; echo "app was $(head -1 app/REVISION 2>/dev/null)"; } >> "$CALLS"
+[ "${FAIL_DUMP:-}" = 1 ] && { echo "pg_dump: error"; exit 1; }
+mkdir -p backups/pre-update
+touch backups/pre-update/medialib-20261201-000000-x.dump
+echo backups/pre-update/medialib-20261201-000000-x.dump
+"""
+OLD_DUMPER = """#!/usr/bin/env bash
+# a backup-dump.sh from before pre-update dumps
+echo "plain dump $*" >> "$CALLS"
+"""
+DOCKER = """#!/usr/bin/env bash
+echo "docker $*" >> "$CALLS"
+"""
+CURL = """#!/usr/bin/env bash
+echo "curl $*" >> "$CALLS"
+rev=${FAKE_REV:-$(head -1 app/REVISION 2>/dev/null)}
+printf '{"ok": true, "schema": 32, "revision": "%s"}' "$rev"
+"""
+
+
+def _git(cwd, *args, env):
+    return subprocess.run(["git", *args], cwd=cwd, env=env, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def _exe(path, text):
+    path.write_text(text)
+    path.chmod(0o755)
+
+
+@pytest.fixture
+def site(tmp_path):
+    """origin (bare) with v1.0.0 and v1.1.0 on main, a source clone, and an install running v1.0.0."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(GIT_CEILING_DIRECTORIES=str(tmp_path), GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL="/dev/null",
+               GIT_AUTHOR_NAME="Test", GIT_AUTHOR_EMAIL="test@example.test", GIT_COMMITTER_NAME="Test",
+               GIT_COMMITTER_EMAIL="test@example.test", CALLS=str(tmp_path / "calls.log"), HEALTHZ_WAIT="0")
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    _exe(bin_ / "docker", DOCKER)
+    _exe(bin_ / "curl", CURL)
+    env["PATH"] = "{}:{}".format(bin_, env["PATH"])
+
+    origin = tmp_path / "origin.git"
+    _git(tmp_path, "init", "-q", "--bare", "-b", "main", str(origin), env=env)
+    src = tmp_path / "src"
+    _git(tmp_path, "clone", "-q", str(origin), str(src), env=env)
+    _git(src, "checkout", "-q", "-b", "main", env=env)
+    for d in ("ops", "deploy", "migrations"):
+        (src / d).mkdir()
+    _exe(src / "ops" / "backup-dump.sh", DUMPER.replace("set -eu", "set -eu  # --pre-update"))
+    (src / "deploy" / "docker-compose.yml").write_text("services: {}  # 1.0\n")
+    (src / "migrations" / "0001_init.sql").write_text("SELECT 1;\n")
+    (src / "README.md").write_text("one\n")
+    _git(src, "add", "-A", env=env)
+    _git(src, "commit", "-q", "-m", "one", env=env)
+    _git(src, "tag", "v1.0.0", env=env)
+    (src / "deploy" / "docker-compose.yml").write_text("services: {}  # 1.1\n")
+    (src / "migrations" / "0002_more.sql").write_text("SELECT 2;\n")
+    (src / "README.md").write_text("two\n")
+    _git(src, "commit", "-q", "-am", "two", env=env)
+    _git(src, "add", "-A", env=env)
+    _git(src, "commit", "-q", "--allow-empty", "-m", "two b", env=env)
+    _git(src, "tag", "v1.1.0", env=env)
+    _git(src, "push", "-q", "origin", "main", "--tags", env=env)
+
+    base = tmp_path / "install"
+    (base / "app").mkdir(parents=True)
+    subprocess.run("git -C {} archive v1.0.0 | tar -x -C {}".format(src, base / "app"), shell=True, check=True, env=env)
+    (base / "app" / "REVISION").write_text("v1.0.0\n")
+    (base / "docker-compose.yml").write_text((base / "app" / "deploy" / "docker-compose.yml").read_text())
+    (base / ".env").write_text("ML_UID=1000\nMEDIALIB_SRC={}   # the clone\n".format(src))
+    env["MEDIALIB_DIR"] = str(base)
+    return {"env": env, "src": src, "base": base, "calls": tmp_path / "calls.log", "tmp": tmp_path}
+
+
+def run(site, *args, **env):
+    e = dict(site["env"], **env)
+    return subprocess.run(["bash", str(SCRIPT), *args], cwd=site["tmp"], env=e, capture_output=True, text=True,
+                          timeout=60)
+
+
+def calls(site):
+    return site["calls"].read_text().splitlines() if site["calls"].exists() else []
+
+
+def rev(site, folder="app"):
+    return (site["base"] / folder / "REVISION").read_text().strip()
+
+
+def test_update_to_a_tag(site):
+    r = run(site, "v1.1.0")
+    assert r.returncode == 0, r.stdout + r.stderr
+    c = calls(site)
+    # the dump came first, with the old code, before app.new existed
+    assert c[0] == "dump --pre-update to-v1.1.0" and "app.new existed" not in c and c[1] == "app was v1.0.0"
+    docker = [x for x in c if x.startswith("docker ")]
+    assert docker == ["docker compose build app", "docker compose run --rm tools migrate", "docker compose up -d app"]
+    assert c.index("docker compose build app") > 0 and c[-1].startswith("curl ")
+    assert rev(site) == "v1.1.0" and rev(site, "app.prev") == "v1.0.0"
+    assert (site["base"] / "app" / "README.md").read_text() == "two\n"
+    assert not (site["base"] / "app.new").exists()
+    assert "# 1.1" in (site["base"] / "docker-compose.yml").read_text()
+    assert "# 1.0" in (site["base"] / "docker-compose.yml.prev").read_text()
+    assert "pre-update dump: backups/pre-update/medialib-20261201-000000-x.dump" in r.stdout
+    assert "warning" not in r.stdout
+
+
+def test_dirty_source_is_refused(site):
+    (site["src"] / "README.md").write_text("changed\n")
+    r = run(site, "v1.1.0")
+    assert r.returncode == 1 and "changes to tracked files" in r.stderr
+    assert calls(site) == [] and rev(site) == "v1.0.0" and not (site["base"] / "app.prev").exists()
+
+
+def test_untracked_files_are_fine(site):
+    (site["src"] / "private").mkdir()
+    (site["src"] / "private" / "notes.txt").write_text("site notes\n")
+    r = run(site, "v1.1.0")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not (site["base"] / "app" / "private").exists(), "only what git tracks is deployed"
+
+
+def test_a_commit_not_on_origin_main_is_refused(site):
+    env = site["env"]
+    _git(site["src"], "checkout", "-q", "-b", "side", env=env)
+    (site["src"] / "README.md").write_text("side\n")
+    _git(site["src"], "commit", "-q", "-am", "side", env=env)
+    _git(site["src"], "tag", "v9.9.9", env=env)
+    side = _git(site["src"], "rev-parse", "HEAD", env=env)
+    for target in (side, "v9.9.9", "side"):
+        r = run(site, target)
+        assert r.returncode == 1 and "is not on origin/main" in r.stderr, target
+    assert calls(site) == [] and rev(site) == "v1.0.0"
+    r = run(site, "no-such-thing")
+    assert r.returncode == 1 and "no such revision" in r.stderr
+
+
+def test_a_commit_on_main_only_warns(site):
+    sha = _git(site["src"], "rev-parse", "v1.1.0~1", env=site["env"])
+    r = run(site, sha)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "warning: {} is not a release tag".format(sha) in r.stdout
+    assert rev(site) == "v1.0.0-1-g" + sha[:7] and calls(site)[0].startswith("dump --pre-update to-v1.0.0-1-g")
+
+
+def test_src_on_the_command_line_wins(site):
+    (site["base"] / ".env").write_text("MEDIALIB_SRC=/nonexistent\n")
+    assert run(site, "v1.1.0").returncode == 1
+    r = run(site, "--src", str(site["src"]), "v1.1.0")
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_a_failed_dump_stops_the_update(site):
+    r = run(site, "v1.1.0", FAIL_DUMP="1")
+    assert r.returncode == 1 and "pre-update dump failed" in r.stderr
+    assert rev(site) == "v1.0.0" and not (site["base"] / "app.new").exists()
+    assert not [x for x in calls(site) if x.startswith("docker ")]
+
+
+def test_an_older_dump_script_makes_a_normal_dump(site):
+    _exe(site["base"] / "app" / "ops" / "backup-dump.sh", OLD_DUMPER)
+    r = run(site, "v1.1.0")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert calls(site)[0] == "plain dump " and "backups/dumps/" in r.stdout
+
+
+def test_wrong_revision_on_healthz_fails_with_the_rollback_hint(site):
+    r = run(site, "v1.1.0", FAKE_REV="v1.0.0")
+    assert r.returncode == 1
+    assert "--rollback" in r.stdout and "medialib-20261201-000000-x.dump" in r.stdout
+    assert "last seen: v1.0.0" in r.stdout
+
+
+def test_rollback_swaps_back(site):
+    assert run(site, "v1.1.0").returncode == 0
+    site["calls"].unlink()
+    r = run(site, "--rollback")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert rev(site) == "v1.0.0" and rev(site, "app.prev") == "v1.1.0"
+    assert "# 1.0" in (site["base"] / "docker-compose.yml").read_text()
+    assert "# 1.1" in (site["base"] / "docker-compose.yml.prev").read_text()
+    assert [x for x in calls(site) if x.startswith("docker ")] == ["docker compose build app",
+                                                                   "docker compose up -d app"]
+    assert "migrations ran since: 0002_more.sql" in r.stdout
+    assert "backups/pre-update/medialib-20261201-000000-x.dump" in r.stdout
+    assert not list(site["base"].glob("*.swap"))
+
+
+def test_rollback_needs_app_prev(site):
+    r = run(site, "--rollback")
+    assert r.returncode == 1 and "no app.prev" in r.stderr and rev(site) == "v1.0.0"
+
+
+def test_dry_run_changes_nothing(site):
+    before = sorted(str(p.relative_to(site["base"])) for p in site["base"].rglob("*"))
+    r = run(site, "--dry-run", "v1.1.0")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "would run: bash app/ops/backup-dump.sh --pre-update to-v1.1.0" in r.stdout
+    assert "would run: docker compose build app" in r.stdout and "would run: mv app app.prev" in r.stdout
+    assert sorted(str(p.relative_to(site["base"])) for p in site["base"].rglob("*")) == before
+    assert calls(site) == []
+    # a dry run still refuses what a real one would
+    (site["src"] / "README.md").write_text("changed\n")
+    assert run(site, "--dry-run", "v1.1.0").returncode == 1
+
+
+def test_usage_and_install_folder(site):
+    assert run(site).returncode == 2
+    assert run(site, "v1", "v2").returncode == 2
+    r = run(site, "v1.1.0", MEDIALIB_DIR=str(site["tmp"]))
+    assert r.returncode == 1 and "install folder" in r.stderr

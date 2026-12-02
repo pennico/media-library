@@ -62,7 +62,12 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
-      - run: pip install -r requirements-dev.txt
+      # Node 22 for tests/joplin_strip.test.mjs (node:sqlite, node:test), run by the Python tests.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - name: Install the pinned dependencies (every file checked against its hash)
+        run: pip install --require-hashes -r requirements.lock -r requirements-dev.lock
       - name: Role passwords for the test database (throwaway)
         run: |
           mkdir -p .ci-secrets .ci-media
@@ -71,17 +76,62 @@ jobs:
       - name: Tests (schema rules, importer, metadata fill, web API)
         run: pytest -q tests/
 
+  browser-smoke:
+    # The browser checks' smoke subset (tools/uicheck/README.md) on a made-up library built here: no real data.
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18.6-bookworm
+        env:
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_INITDB_ARGS: "--locale-provider=builtin --builtin-locale=C.UTF-8 --encoding=UTF8 --data-checksums"
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      MEDIALIB_DB_HOST: 127.0.0.1
+      MEDIALIB_DB_PORT: "5432"
+      MEDIALIB_SECRETS_DIR: ${{ github.workspace }}/.ci-secrets
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - name: Install the pinned dependencies (every file checked against its hash)
+        run: pip install --require-hashes -r requirements.lock
+      - name: Playwright from its lock file, and Chromium
+        working-directory: tools/uicheck
+        run: |
+          npm ci --ignore-scripts
+          npx playwright install --with-deps chromium
+      - name: Role passwords for the made-up library (throwaway)
+        run: |
+          mkdir -p .ci-secrets
+          echo ci-only-password > .ci-secrets/postgres.pw
+          for r in ml_migrator ml_app ml_readonly; do python -c 'import secrets; print(secrets.token_urlsafe(24))' > .ci-secrets/$r.pw; done
+      - name: Browser checks, smoke subset
+        run: python tools/uicheck/run.py --smoke
+
   image:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0                 # the tags, for git describe
           persist-credentials: false
       - name: Build the image and import the package from another folder
         run: |
+          # The image keeps the revision it was built from (deploy/update.sh writes it the same way).
+          git describe --tags --always > REVISION
           docker build -t media-library:ci -f deploy/Dockerfile .
           docker run --rm -w /tmp --entrypoint python media-library:ci -m medialib --help
           docker compose -f deploy/docker-compose.yml config -q
+          docker compose -f deploy/docker-compose.yml -f deploy/joplin/compose.yml config -q
         env:
           ML_UID: "1000"
           ML_GID: "1000"

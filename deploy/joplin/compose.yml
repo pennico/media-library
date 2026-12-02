@@ -2,8 +2,9 @@
 #   docker compose -f docker-compose.yml -f app/deploy/joplin/compose.yml run --rm -T joplin pull | push | status
 # ops/joplin-lists.sh does this every hour. Its profile (the CLI's local copy of your notes, and its sync login: the
 # CLI has no keychain) lives in state/joplin; the WebDAV password comes from secrets/joplin-webdav.pw. It reaches the
-# sync target over the egress network; a site file next to the compose file (compose.joplin.site.yml, picked up by
-# ops/joplin-lists.sh) can add the network your Nextcloud is on.
+# sync target over its own network, joplin_egress, not the app's: so it cannot reach the console (app:8099). A site
+# file next to the compose file (compose.joplin.site.yml, picked up by ops/joplin-lists.sh) can add the network your
+# Nextcloud is on.
 services:
   joplin:
     profiles: [joplin]
@@ -29,7 +30,7 @@ services:
         target: joplin-webdav.pw
     volumes:
       - ./state/joplin:/data
-    networks: [egress]
+    networks: [joplin_egress]
     security_opt:
       - no-new-privileges:true
     cap_drop: [ALL]
@@ -37,6 +38,9 @@ services:
     pids_limit: 100
     labels:
       com.centurylinklabs.watchtower.enable: "false"
+
+networks:
+  joplin_egress: {}                     # a route out for the sync, shared with nothing else
 
 secrets:
   joplin_webdav_pw:

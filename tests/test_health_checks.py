@@ -228,3 +228,27 @@ def test_revision_file_sits_at_the_app_root():
     root = os.path.dirname(os.path.dirname(os.path.abspath(server.__file__)))
     assert os.path.dirname(server.REVISION_FILE) == os.path.dirname(root)
     assert os.path.isdir(os.path.join(os.path.dirname(server.REVISION_FILE), "medialib"))
+
+
+def test_only_finished_base_backups_count(cfg, tmp_path):
+    # a failed base backup leaves <ts>.tmp behind, maybe with a manifest: it must not count as a fresh one
+    app = _app(cfg, str(tmp_path / "state"))
+    try:
+        app.backup_dir = str(tmp_path / "backups")
+        tmp = tmp_path / "backups" / "base" / "20261125-105650.tmp"
+        tmp.mkdir(parents=True)
+        (tmp / "backup_manifest").write_text("{}")
+        other = tmp_path / "backups" / "base" / "latest"
+        other.mkdir()
+        (other / "backup_manifest").write_text("{}")
+        c = _check(app, "base backup < 26 h")
+        assert not c["ok"] and c["detail"] == "none yet"
+        done = tmp_path / "backups" / "base" / "20261125-105650"
+        done.mkdir()
+        c = _check(app, "base backup < 26 h")
+        assert not c["ok"], "a folder without its manifest is not finished"
+        (done / "backup_manifest").write_text("{}")
+        c = _check(app, "base backup < 26 h")
+        assert c["ok"] and c["detail"].endswith("h ago")
+    finally:
+        app.close()
