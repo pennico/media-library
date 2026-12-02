@@ -879,12 +879,14 @@ const editingNow = () => st.tableEdit || st.editing || st.readingEdit || st.edit
 // .gap are the timer and the least time between two asks (a check lowers them, then calls armRecheck).
 const RECHECK = {every: 180e3, gap: 15e3, last: 0, t: 0, busy: false};
 async function recheck() {
-  if (PREVIEW || RECHECK.busy || SESSION.connecting || document.hidden) return;
+  if (PREVIEW || RECHECK.busy || (SESSION.connecting && !SESSION.failed) || document.hidden) return;
   RECHECK.busy = true; RECHECK.last = Date.now();
   try {
-    const tag = LIB_ETAG, lib0 = LIB, rev0 = LIBREV, could = canEdit(), offline = !!SESSION.offline;
+    if (SESSION.connecting) { SESSION.failed = false; await refresh(true); return; }   // the first load failed, no copy shown: again
+    const tag = LIB_ETAG, lib0 = LIB, rev0 = LIBREV, could = canEdit(), offline = !!SESSION.offline, until0 = SESSION.unlockedUntil;
     let ses, lib;
     try { [ses, lib] = await Promise.all([api.session(), api.library(null, offline ? null : tag)]); } catch (e) { LIB_ETAG = tag; return; }
+    if (SESSION.unlockedUntil !== until0) ses.unlockedUntil = SESSION.unlockedUntil;   // unlocked or locked meanwhile: newer than the answer
     SESSION = ses;
     // drawn only if the library changed elsewhere, nothing changed here meanwhile, and nothing is being edited now;
     // otherwise LIB keeps its copy (and its tag, so the next ask tries again). An open panel gets its item again too.
@@ -896,6 +898,7 @@ async function recheck() {
       if (d && id && st.selected === id) st.detail = d;
       settleShelf();
       render();
+      bootSteps();                                   // the server reached after a kept copy: what the first load would have done
     } else {
       if (fresh) LIB_ETAG = tag;
       if (canEdit() !== could && !editingNow()) render(); else renderKeybar();
@@ -1063,13 +1066,18 @@ async function refresh(keepDetail) {
   } catch (e) {
     if (good && !OFFLINE_COPY) useCopy(copy);
     if (OFFLINE_COPY) { SESSION = {offline: true, error: e.message}; try { render(); } catch (er) {} renderKeybar(); return; }
+    SESSION = {connecting: true, failed: true};      // a re-check (focus, return, timer) tries again
     $("v-database").innerHTML = `<p class="empty">Could not load the library: ${esc(e.message)} <button class="btn small" data-retry="1">Try again</button></p>`; return;
   }
   settleShelf();
   if (st.sec === "sync") await loadReading();
   if (keepDetail && st.selected) await openDetail(st.selected, true);
   render();
-  if (BOOT_ITEM) {                                   // once, on the first load that reached the server
+  bootSteps();
+}
+// once, on the first load that reached the server (or the re-check that replaced a kept copy)
+function bootSteps() {
+  if (BOOT_ITEM) {
     const want = BOOT_ITEM; BOOT_ITEM = "";
     history.replaceState(null, "", location.pathname + location.search);       // the console itself, under the book
     if (showItem(want)) { history.pushState({ml: want}, "", "#item=" + encodeURIComponent(want)); HIST_OWN = true; openDetail(want, false, true);
@@ -2010,10 +2018,11 @@ async function saveTable() {
     toast(`Not saved: ${late[0][1]}` + (late.length > 1 ? ` (${late.length} rows, in red)` : " (in red)"), true); return; }
   const work = [...document.querySelectorAll("table.list tr.editing")].map(tr => [LIB.items.find(x => x.id === tr.dataset.id), tr])
     .filter(([i]) => i).map(([i, tr]) => [i, rowChanges(i, tr)]).filter(([, c]) => c.body || c.status || c.ended || c.platform !== undefined);
-  if (!work.length) { if (Object.keys(st.drafts || {}).length) { toast("The changed rows are hidden by the filter: clear it to save them", true); return; }
+  gridDrafts();                                      // rows typed back to what they were are no drafts
+  const hidden = Object.keys(st.drafts || {}).filter(id => !document.getElementById("r-" + id)).length;
+  if (!work.length) { if (hidden) { toast("The changed rows are hidden by the filter: clear it to save them", true); return; }
     st.tableEdit = false; st.rowCats = {}; renderDatabase(); toast("Nothing changed"); return; }
   const failed = [], badIds = [];
-  const hidden = Object.keys(st.drafts || {}).filter(id => !document.getElementById("r-" + id)).length;
   const inner = async () => {
     // a row being read (Reading, Paused) that gets a date read: its open reading finishes on that date, as the panel's
     // status does (D91); in the batch, the date would add a second finished reading and Read close the open one today
@@ -2111,8 +2120,7 @@ function gDateWins(tr) {
 function gridRefresh() { G.a = G.f = null; G.byId = new Map(LIB.items.map(i => [i.id, i])); for (const tr of grows()) for (const c of GCOLS) gmark(tr, c); }
 // what was typed in the Edit rows outlives a redraw (unlocking, a sort, a save that failed for some rows)
 // (kept in st.drafts, so rows hidden by a filter or a chip get theirs back when they show again)
-function gridDrafts() {
-  const d = st.drafts ||= {};
+function gridDrafts(d = st.drafts ||= {}) {
   for (const tr of grows()) {
     const x = {}; for (const c of GCOLS) if (gel(tr, c)?.closest("td").classList.contains("dirty")) x[c] = graw(tr, c);
     if (Object.keys(x).length) d[tr.dataset.id] = x; else delete d[tr.dataset.id];
@@ -2127,8 +2135,10 @@ const fieldChanged = f => f.type === "checkbox" || f.type === "radio" ? f.checke
     : f.selectedIndex !== Math.max(0, [...f.options].findIndex(o => o.defaultSelected))) : f.value !== f.defaultValue;
 const panelTyped = () => !!(st.editing || st.readingEdit || st.editReview || st.findEdit)
   && [...($("detail")?.querySelectorAll("input, textarea, select") || [])].some(fieldChanged);
+// (a copy: the page's own drafts stay as they are; rows kept from before a reload wait until the load brings them back)
 function keepDrafts() {
-  try { if (hasDrafts()) sessionStorage.setItem("ml-drafts", JSON.stringify({kind: st.kind, drafts: gridDrafts()})); else sessionStorage.removeItem("ml-drafts"); } catch (e) {}
+  if (BOOT_DRAFTS) return;
+  try { if (hasDrafts()) sessionStorage.setItem("ml-drafts", JSON.stringify({kind: st.kind, drafts: gridDrafts({...st.drafts})})); else sessionStorage.removeItem("ml-drafts"); } catch (e) {}
 }
 addEventListener("beforeunload", e => { keepDrafts(); if (hasDrafts() || panelTyped()) { e.preventDefault(); e.returnValue = ""; } });
 addEventListener("pagehide", keepDrafts);

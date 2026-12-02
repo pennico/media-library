@@ -21,6 +21,9 @@ async function until(p, x, v, ms) {
 }
 // the page's own knobs, where this page has them (an older page has none)
 const knobs = (p, k) => p.evaluate(k => { if (typeof RECHECK === 'undefined') return false; Object.assign(RECHECK, k); armRecheck(); return true; }, k);
+const hide = (p, h) => p.evaluate(h => { if (h) Object.defineProperty(document, 'hidden', {configurable: true, get: () => true}); else delete document.hidden;
+  document.dispatchEvent(new Event('visibilitychange')); }, h);
+const slow = async r => { await new Promise(x => setTimeout(x, 1500)); await r.continue().catch(() => {}); };
 const leaving = p => p.evaluate(() => { const e = new Event('beforeunload', {cancelable: true}); dispatchEvent(e); return e.defaultPrevented; });
 const copyOf = p => p.evaluate(async () => { const r = await (await caches.open('ml-library-v1')).match('api/library'); if (!r) return null;
   return {v: r.headers.get('X-ML-Copy'), at: +r.headers.get('X-ML-At') || 0, page: typeof LIBCOPY_V === 'undefined' ? null : LIBCOPY_V, json: await r.json()}; });
@@ -97,6 +100,19 @@ async function run(b, cfg) {
   }
   ok(moved.length === 0, `${L}: opening an unchanged item's panel merges nothing (${moved.length} of ${others.length} did)`);
 
+  // ---- a re-check whose answer was asked for before an unlock (or a lock) does not undo it when it comes in later
+  await B.route('**/api/library', slow);
+  const raced = await B.evaluate(async pw => {
+    const wait = ms => new Promise(x => setTimeout(x, ms));
+    await api.lock(); SESSION.unlockedUntil = null; render();
+    let q = recheck(); await wait(400); unlocked(await api.unlock(pw), false); await q; const unlockedNow = canEdit();
+    if (!canEdit()) { SESSION.unlockedUntil = (await api.unlock(pw)).expiresAt; render(); }
+    q = recheck(); await wait(400); document.getElementById('key-lock').click(); await q; await wait(200);
+    return {unlockedNow, lockedNow: !canEdit(), bar: document.getElementById('keybar').textContent.trim().slice(0, 40)}; }, PW);
+  await B.unroute('**/api/library', slow);
+  ok(raced.unlockedNow && raced.lockedNow, `${L}: a re-check asked before an unlock or a lock leaves the page as it now is ${JSON.stringify(raced)}`);
+  await unlock(B);
+
   // ---- the kept copy: its version and time; rows saved later go into it
   let c = await copyOf(B);
   ok(c && c.page && c.v === c.page && Date.now() - c.at < 10 * 60e3, `${L}: the kept copy carries the page's shape version and its time ${JSON.stringify(c && {v: c.v, page: c.page, age: Date.now() - c.at})}`);
@@ -122,6 +138,11 @@ async function run(b, cfg) {
     await P.goto(BASE); await P.waitForFunction(() => SESSION.offline || /Could not load/.test(document.getElementById('v-database').textContent), null, {timeout: 8000}).catch(() => {});
     const r = await P.evaluate(() => ({offline: !!SESSION.offline, msg: /Could not load/.test(document.getElementById('v-database').textContent), items: LIB.items.length}));
     ok(!r.offline && r.msg && !r.items && !perr.length, `${L}: a kept copy of version ${v ?? '(none)'} is not drawn ${JSON.stringify(r)}${perr.length ? ' ' + perr.join(' | ') : ''}`);
+    if (v === null) {     // the server back: focus loads the library by itself, as Try again would
+      await P.unroute('**/api/**'); await knobs(P, {gap: 0}); await P.evaluate(() => dispatchEvent(new Event('focus')));
+      const up = await P.waitForFunction(() => LIB.items.length > 0 && !SESSION.connecting && document.querySelector('#kinds [aria-current=true]'), null, {timeout: 8000}).then(() => true, () => false);
+      ok(up, `${L}: a first load failed with no copy to show: back in focus, the page loads the library by itself`);
+    }
     await P.close();
   }
 
@@ -146,6 +167,19 @@ async function run(b, cfg) {
   await B.click('#ef-cancel'); await B.click('#d-close'); await B.waitForFunction(() => !st.selected);
   await B.click('#lay-list'); await B.evaluate(t => { st.q = t; renderDatabase(); }, title);
   await B.click('#tbl-edit'); const cell = `table.list tr.editing[data-id="${X}"] [data-f=title]`; await B.waitForSelector(cell);
+  // a tab switch keeps a copy of the typed row and leaves the page's own drafts alone: typed back as it was, Save
+  // ends Edit mode with nothing to save (no row "hidden by the filter") and leaving does not ask
+  await B.fill(cell, 'Test · Typed for a moment'); await B.press(cell, 'Tab');
+  await hide(B, true);
+  const copied = await B.evaluate(() => ({drafts: Object.keys(st.drafts || {}).length, stored: Object.keys(JSON.parse(sessionStorage.getItem('ml-drafts') || '{}').drafts || {}).length}));
+  await hide(B, false);
+  ok(copied.stored === 1 && copied.drafts === 0, `${L}: a tab switch keeps a copy of the typed row, the page's drafts unchanged ${JSON.stringify(copied)}`);
+  await B.fill(cell, title); await B.press(cell, 'Tab');
+  await B.click('#tbl-save'); await B.waitForTimeout(600);
+  const said = await B.evaluate(() => ({toast: document.querySelector('#toasts .toast:last-child')?.firstChild?.textContent || '', edit: !!st.tableEdit, drafts: hasDrafts()}));
+  ok(!/hidden by the filter/.test(said.toast) && !said.edit && !said.drafts && !(await leaving(B)),
+    `${L}: typed back as it was after a tab switch: Save ends Edit mode and leaving does not ask ${JSON.stringify(said)}`);
+  if (!said.edit) await B.click('#tbl-edit'); await B.waitForSelector(cell);
   await B.fill(cell, 'Test · Typed in a row'); await B.press(cell, 'Tab');
   ok(await leaving(B), `${L}: a typed Edit row: leaving asks first`);
   const dialogs = []; B.on('dialog', d => { dialogs.push(d.type()); d.accept().catch(() => {}); });
@@ -154,6 +188,26 @@ async function run(b, cfg) {
   const back = await B.evaluate(([x, t]) => { const had = st.tableEdit && st.drafts?.[x]?.title; st.q = t; renderDatabase();
     return {had, cell: document.querySelector(`table.list tr.editing[data-id="${x}"] [data-f=title]`)?.value ?? null, dirty: hasDrafts()}; }, [X, title]);
   ok(back.had === 'Test · Typed in a row' && back.cell === 'Test · Typed in a row' && back.dirty, `${L}: after the reload the typed row is back, in Edit mode ${JSON.stringify(back)}`);
+  const rowBack = () => B.evaluate(([x, t]) => { st.q = t; renderDatabase();
+    return {edit: !!st.tableEdit, cell: document.querySelector(`table.list tr.editing[data-id="${x}"] [data-f=title]`)?.value ?? null}; }, [X, title]);
+  // hidden while the reload still waits for the server: the kept rows wait for the load
+  await B.route('**/api/library', slow);
+  await B.reload(); await hide(B, true); await hide(B, false);
+  await B.waitForFunction(() => !SESSION.connecting && !OFFLINE_COPY, null, {timeout: 8000}).catch(() => {}); await B.waitForTimeout(500);
+  await B.unroute('**/api/library', slow);
+  let again = await rowBack();
+  ok(again.edit && again.cell === 'Test · Typed in a row', `${L}: the page hidden while the reload loads: the typed row still comes back ${JSON.stringify(again)}`);
+  // the server out of reach at the reload: the kept copy is drawn, the rows wait (a tab switch keeps them), and
+  // come back when a re-check reaches the server
+  const down = r => r.abort();
+  await B.route('**/api/**', down);
+  await B.reload(); await B.waitForFunction(() => SESSION.offline, null, {timeout: 8000}).catch(() => {});
+  await hide(B, true); await hide(B, false);
+  await B.unroute('**/api/**', down);
+  await knobs(B, {gap: 0}); await B.evaluate(() => dispatchEvent(new Event('focus')));
+  await B.waitForFunction(() => !SESSION.offline && st.tableEdit, null, {timeout: 8000}).catch(() => {}); await B.waitForTimeout(300);
+  again = await rowBack();
+  ok(again.edit && again.cell === 'Test · Typed in a row', `${L}: offline at the reload: the typed row comes back once a re-check reaches the server ${JSON.stringify(again)}`);
   if (await B.$('#tbl-cancel')) await B.click('#tbl-cancel');
   await B.waitForTimeout(300); dialogs.length = 0;
   await B.reload(); await drawn(B); await B.waitForTimeout(600);
