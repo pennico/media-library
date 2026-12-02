@@ -100,6 +100,13 @@ def partial_date(v, field):
         raise BadRequest("{}: {} is not a real date".format(field, v)) from None
 
 
+def not_future(d, field):
+    """A reading or watch can't start or finish after today: the start of the date's period is checked, with a day
+    to spare for a browser whose day is ahead of the server's."""
+    if d is not None and d > today() + datetime.timedelta(days=1):
+        raise BadRequest("{} cannot be in the future".format(field))
+
+
 def lang(conn, v, field):
     if v in (None, ""):
         return None
@@ -335,6 +342,7 @@ def set_status(conn, login, pid, body):
     if status not in STATUSES:
         raise BadRequest("status must be one of " + ", ".join(STATUSES))
     when, prec = partial_date(body.get("date"), "date")
+    not_future(when, "date")
     if when is None:
         when, prec = today(), "day"
     with tx(conn, login):
@@ -399,8 +407,10 @@ def reading_cols(conn, body, item=None):
             cols["state"] = v
         elif k == "started":
             cols["started_on"], cols["started_precision"] = partial_date(v, "started")
+            not_future(cols["started_on"], "started")
         elif k == "ended":
             cols["ended_on"], cols["ended_precision"] = partial_date(v, "finished")
+            not_future(cols["ended_on"], "finished")
         elif k == "lang":
             cols["language"] = lang(conn, v, "language")
         elif k == "note":
@@ -429,7 +439,19 @@ def reading_cols(conn, body, item=None):
         cols["ended_on"] = cols["ended_precision"] = None
     if cols.get("episodes") is not None and not cols.get("season_id") and "season_id" in cols:
         raise BadRequest("episodes go with a season")
+    if cols.get("season_id"):
+        season_episodes(conn, cols["season_id"], cols.get("episodes"))
     return cols
+
+
+def season_episodes(conn, season_id, n):
+    """No more episodes than the season has, when that is known."""
+    if n is None:
+        return
+    row = conn.execute("SELECT season_number, episode_count FROM catalog.season WHERE item_id = %s", (season_id,)).fetchone()
+    if row and row["episode_count"] and n > row["episode_count"]:
+        raise BadRequest("season {} has only {} episode{}".format(row["season_number"], row["episode_count"],
+                                                                  "" if row["episode_count"] == 1 else "s"))
 
 
 def add_reading(conn, login, pid, body):
@@ -452,7 +474,7 @@ def add_reading(conn, login, pid, body):
 
 def edit_reading(conn, login, rid, body, delete=False):
     with tx(conn, login):
-        row = conn.execute("SELECT id, item_id FROM library.consumption WHERE public_id = %s AND deleted_at IS NULL",
+        row = conn.execute("SELECT id, item_id, season_id FROM library.consumption WHERE public_id = %s AND deleted_at IS NULL",
                            (rid,)).fetchone()
         if not row:
             raise LookupError("no such reading")
@@ -462,6 +484,8 @@ def edit_reading(conn, login, rid, body, delete=False):
             cols = reading_cols(conn, body, row["item_id"])
             if "season_id" in cols and cols["season_id"] is None:
                 cols["episodes"] = None
+            if "season_id" not in cols and row["season_id"]:
+                season_episodes(conn, row["season_id"], cols.get("episodes"))
             update(conn, "library.consumption", "id", row["id"], cols)
         sync_status(conn, row["item_id"])
 

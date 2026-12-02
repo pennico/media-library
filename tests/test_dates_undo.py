@@ -1,0 +1,117 @@
+"""Dates, the status a date or a season gives, and Undo (D93): no reading or watch after today; a date read wins over
+To read / Reading in Edit mode; no more episodes than a season has; a series Watched or Abandoned by its seasons;
+Undo of a section's and a reading's delete; an Undo refused when what it puts back changed since; the trash's
+routes. Made-up items only."""
+import datetime
+import json
+import uuid
+
+import pytest
+
+from conftest import add_entry, new_book, tx
+from medialib import db, screen
+
+
+def uniq(t):
+    return "{} {}".format(t, uuid.uuid4().hex[:6])
+
+
+@pytest.fixture(scope="module")
+def web(cfg, tmp_path_factory):
+    import test_web
+    gen = test_web.site.__wrapped__(cfg, tmp_path_factory)
+    s = next(gen)
+    yield s
+    next(gen, None)
+
+
+@pytest.fixture
+def c(web):
+    from test_web import Client
+    return Client(web).unlock()
+
+
+def pid_of(conn, item):
+    return str(conn.execute("SELECT public_id FROM catalog.media_item WHERE id = %s", (item,)).fetchone()["public_id"])
+
+
+def item_of(conn, pid):
+    return conn.execute("SELECT id FROM catalog.media_item WHERE public_id = %s", (pid,)).fetchone()["id"]
+
+
+def book(app, status="planned"):
+    with tx(app, source="yamtrack"):
+        item, _ = new_book(app, uniq("Made-up book"))
+        add_entry(app, item, status)
+    return pid_of(app, item)
+
+
+def series(app, aired, episodes=6, status="planned"):
+    """A made-up series with seasons 1..n first aired on `aired` (None: not known yet), in the library."""
+    with tx(app, source="tmdb"):
+        item = app.execute("INSERT INTO catalog.media_item (kind, title) VALUES ('series', %s) RETURNING id",
+                           (uniq("Made-up series"),)).fetchone()["id"]
+        app.execute("INSERT INTO catalog.series (item_id) VALUES (%s)", (item,))
+        for n, d in enumerate(aired, 1):
+            screen.season_row(app, item, {"number": n, "air_date": d, "episodes": episodes})
+        db.set_source(app, "owner")
+        add_entry(app, item, status)
+    return pid_of(app, item)
+
+
+def detail(c, pid):
+    s, d = c.call("GET", "api/items/" + pid)
+    assert s == 200, d
+    return d
+
+
+def finished(d):
+    return sorted((r["ended"] for r in d["readings"] if r["state"] == "completed"), key=str)
+
+
+def last_reason(app, table, key):
+    return app.execute("SELECT reason FROM audit.change WHERE table_name = %s AND row_key = %s::jsonb ORDER BY id DESC LIMIT 1",
+                       (table, json.dumps(key))).fetchone()["reason"]
+
+
+# ------------------------------------------------------------------ no dates after today
+
+def test_no_reading_or_watch_after_today(c, app):
+    pid = book(app)
+    today = datetime.date.today()
+    later, tomorrow = (today + datetime.timedelta(days=3)).isoformat(), (today + datetime.timedelta(days=1)).isoformat()
+    s, e = c.call("POST", "api/items/" + pid + "/readings", {"state": "completed", "ended": later})
+    assert s == 400 and e["error"] == "finished cannot be in the future"
+    s, e = c.call("POST", "api/items/" + pid + "/readings", {"state": "in_progress", "started": later})
+    assert s == 400 and e["error"] == "started cannot be in the future"
+    for date in (later, str(today.year + 1), "{}-{:02d}".format(today.year + 1, today.month)):
+        s, e = c.call("POST", "api/items/" + pid + "/status", {"status": "completed", "date": date})
+        assert s == 400 and e["error"] == "date cannot be in the future", date
+    assert detail(c, pid)["readings"] == []
+    s, d = c.call("POST", "api/items/" + pid + "/readings", {"state": "completed", "ended": tomorrow})   # a day to spare
+    assert s == 200 and d["status"] == "completed"
+    rid = d["readings"][0]["id"]
+    s, e = c.call("PATCH", "api/readings/" + rid, {"ended": later})
+    assert s == 400 and "future" in e["error"]
+    assert c.call("PATCH", "api/readings/" + rid, {"ended": str(today.year)})[0] == 200          # this year: its start
+    s, r = c.call("POST", "api/items/batch", {"rows": [{"id": pid, "ended": later}]})
+    assert s == 200 and r["done"] == 0 and "future" in r["errors"][0]["error"]
+    s, r = c.call("POST", "api/bulk", {"items": [pid], "action": "edit", "fields": {"ended": later}})
+    assert s == 200 and r["done"] == 0 and "future" in r["errors"][0]["error"]
+    assert finished(detail(c, pid)) == [str(today.year) + "-01-01"]
+
+
+# ------------------------------------------------------------------ episodes
+
+def test_no_more_episodes_than_the_season_has(c, app):
+    pid = series(app, ["2020-01-01"], episodes=6)
+    s, e = c.call("POST", "api/items/" + pid + "/readings", {"state": "completed", "season": 1, "episodes": 60, "ended": "2021"})
+    assert s == 400 and e["error"] == "season 1 has only 6 episodes"
+    s, d = c.call("POST", "api/items/" + pid + "/readings", {"state": "completed", "season": 1, "episodes": 6, "ended": "2021"})
+    assert s == 200
+    rid = d["readings"][0]["id"]
+    s, e = c.call("PATCH", "api/readings/" + rid, {"episodes": 7})
+    assert s == 400 and "only 6" in e["error"]
+    assert c.call("PATCH", "api/readings/" + rid, {"episodes": 5})[0] == 200
+    s, d = c.call("POST", "api/items/" + pid + "/readings", {"state": "completed", "season": 2, "episodes": 60, "ended": "2022"})
+    assert s == 200                         # season 2's count is not known
