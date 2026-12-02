@@ -1178,6 +1178,24 @@ def set_ended(conn, login, pid, value):
         add_reading(conn, login, pid, {"state": "completed", "ended": value})
 
 
+def date_read(conn, login, pid, ended, status):
+    """A read / watched date given with a status, or alone (D93, "date read wins"): a date makes it Read (Watched),
+    whatever To read or Reading said, with one finished reading on that date: an open one finishes on it, else the last
+    finished one moves to it, else one is added. Abandoned stays, given or already so, with the date on a finished
+    reading beside it. -> the status still to set (after the platform), or None."""
+    if status and status not in STATUSES:
+        raise BadRequest("status must be one of " + ", ".join(STATUSES))
+    if not ended:
+        return status
+    if status != "dropped" and conn.execute(
+            "SELECT 1 AS x FROM library.consumption WHERE item_id = %s AND state IN ('in_progress', 'paused')"
+            " AND deleted_at IS NULL", (ids_for(conn, pid)["id"],)).fetchone():
+        set_status(conn, login, pid, {"status": "completed", "date": ended})
+        return None
+    set_ended(conn, login, pid, ended)
+    return None if status in ("planned", "in_progress", "paused") else status
+
+
 def set_platform(conn, login, pid, value):
     """Where it was watched: the place of the last watch (the one the Watched column shows: the last finished,
     else the latest of any state). With no watch there is nothing to put it on."""
@@ -1211,12 +1229,11 @@ def batch_edit(conn, login, rows):
             with one_tx(conn, login):
                 if row.get("patch"):
                     edit_item(conn, login, pid, row["patch"])
-                if row.get("ended"):
-                    set_ended(conn, login, pid, row["ended"])
+                status = date_read(conn, login, pid, row.get("ended"), row.get("status"))
                 if "platform" in row:                  # after the date: a new date may have made the watch it goes on
                     set_platform(conn, login, pid, row["platform"])
-                if row.get("status"):
-                    set_status(conn, login, pid, {"status": row["status"]})
+                if status:
+                    set_status(conn, login, pid, {"status": status})
             done.append(pid)
         except (BadRequest, LookupError) as e:
             errors.append({"id": pid, "title": title_of(conn, pid), "error": str(e)})
@@ -1251,10 +1268,9 @@ def edit_one(conn, login, pid, f):
             ed["lang"] = f["lang"]
     if body:
         edit_item(conn, login, pid, body)
-    if f.get("ended"):
-        set_ended(conn, login, pid, f["ended"])
-    if f.get("status"):
-        set_status(conn, login, pid, {"status": f["status"]})
+    status = date_read(conn, login, pid, f.get("ended"), f.get("status"))
+    if status:
+        set_status(conn, login, pid, {"status": status})
     if f.get("collection"):
         shelf_items(conn, login, f["collection"], {"add": [pid]})
 

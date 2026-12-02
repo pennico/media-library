@@ -101,6 +101,44 @@ def test_no_reading_or_watch_after_today(c, app):
     assert finished(detail(c, pid)) == [str(today.year) + "-01-01"]
 
 
+# ------------------------------------------------------------------ date read wins (Edit mode, Edit all)
+
+def test_a_date_read_wins_over_to_read_and_reading(c, app):
+    planned = [book(app) for _ in range(3)]
+    reading = [book(app) for _ in range(2)]
+    for pid in reading:
+        assert c.call("POST", "api/items/" + pid + "/status", {"status": "in_progress", "date": "2023-01-01"})[0] == 200
+    abandoned, read = book(app), book(app)
+    assert c.call("POST", "api/items/" + abandoned + "/status", {"status": "dropped", "date": "2022-05"})[0] == 200
+    assert c.call("POST", "api/items/" + read + "/status", {"status": "completed", "date": "2020-01-02"})[0] == 200
+    rows = [{"id": planned[0], "ended": "2023-04-05", "status": "completed"},
+            {"id": planned[1], "ended": "2023-04-05"},
+            {"id": planned[2], "ended": "2023-04-05", "status": "planned"},        # shown as To read: the date wins
+            {"id": reading[0], "ended": "2023-02-03"},
+            {"id": reading[1], "ended": "2023-02-03", "status": "completed"},
+            {"id": abandoned, "ended": "2023-02-03"},                               # no status: Abandoned stays
+            {"id": read, "ended": "2023", "status": "planned"}]
+    s, r = c.call("POST", "api/items/batch", {"rows": rows})
+    assert s == 200 and r["done"] == len(rows), r["errors"]
+    for pid in planned:
+        d = detail(c, pid)
+        assert d["status"] == "completed" and finished(d) == ["2023-04-05"] and len(d["readings"]) == 1, pid
+    for pid in reading:                     # the open reading finishes on that date: no second one
+        d = detail(c, pid)
+        assert d["status"] == "completed" and len(d["readings"]) == 1, d["readings"]
+        assert (d["readings"][0]["started"], d["readings"][0]["ended"]) == ("2023-01-01", "2023-02-03")
+    d = detail(c, abandoned)
+    assert d["status"] == "dropped" and finished(d) == ["2023-02-03"]
+    d = detail(c, read)
+    assert d["status"] == "completed" and finished(d) == ["2023-01-01"] and len(d["readings"]) == 1
+    # Edit all… the same
+    other = book(app)
+    s, r = c.call("POST", "api/bulk", {"items": [other], "action": "edit", "fields": {"ended": "2021-06-07", "status": "planned"}})
+    assert s == 200 and r["done"] == 1
+    d = detail(c, other)
+    assert d["status"] == "completed" and finished(d) == ["2021-06-07"]
+
+
 # ------------------------------------------------------------------ episodes
 
 def test_no_more_episodes_than_the_season_has(c, app):
