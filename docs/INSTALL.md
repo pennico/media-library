@@ -49,8 +49,11 @@ Optional keys in `.env`:
 - `TRUSTED_PEERS`: the only peers whose `Tailscale-User-Login` header counts
   (IPs or networks, comma-separated), e.g. the address Tailscale Serve
   connects from. Empty: every peer that reaches `127.0.0.1:8099` counts.
-  Look the address up before you set it (for example in the console's access
-  log): a wrong one locks you out of writes. SECURITY.md says why.
+  It shuts out containers on the app's Docker networks, not processes or
+  host-network containers on the host (they come in from the same gateway
+  address as Serve). Look the address up before you set it (the console keeps
+  no access log: `docker inspect medialib-app --format '{{range .NetworkSettings.Networks}}{{.Gateway}} {{end}}'` lists the gateways; a host-side connection comes from one of them): a wrong one locks you out of
+  writes. SECURITY.md says why.
 - `ALERT_COMMAND`, `HEALTH_URL`: where the backup and health alerts go (7).
 
 `app/REVISION` is the release the image is built from: `/healthz` reports
@@ -402,8 +405,15 @@ bash src/deploy/update.sh v1.1.0
 ```
 
 The old `backup-dump.sh` has no pre-update mode, so that first dump lands in
-`backups/dumps/` and is pruned after 14 days: copy it to
-`backups/pre-update/` to keep it. Then change the cron lines to the ones in
+`backups/dumps/` and is pruned after 14 days. Keep it in
+`backups/pre-update/`, made like the other backup folders (the database
+container writes into it later):
+
+```bash
+sudo install -d -o 999 -g "$(id -g)" -m 2770 "$BASE/backups/pre-update"
+cp -p "$BASE"/backups/dumps/medialib-<time>.* "$BASE/backups/pre-update/"
+```
+ Then change the cron lines to the ones in
 step 7 (`>>` and the hourly health line) and set `ALERT_COMMAND`.
 
 Notes per version:
@@ -420,7 +430,7 @@ Notes per version:
 - To 1.0.0: no migration; the first start makes the 160, 480 and 640 px
   thumbnails of the chosen covers in the background (about 110 KB more per
   cover, in `media/thumbs/`).
-- To 1.1.0: migrations 0018 and 0030-0038 (Joplin lists, book series,
+- To 1.1.0: migrations 0018, 0030-0036 and 0038 (Joplin lists, book series,
   series suggestions, audit head and narrower app rights, series status,
   people purge). Run `migrate` before the next daily `purge-trash`: it calls
   0038's functions. Rebuild the joplin image if you use the lists. Several of

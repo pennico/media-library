@@ -24,6 +24,7 @@ echo "plain dump $*" >> "$CALLS"
 """
 DOCKER = """#!/usr/bin/env bash
 echo "docker $*" >> "$CALLS"
+case "$*" in *"${FAIL_DOCKER:-no such step}"*) echo "docker: $* failed" >&2; exit 1 ;; esac
 """
 CURL = """#!/usr/bin/env bash
 echo "curl $*" >> "$CALLS"
@@ -183,6 +184,14 @@ def test_wrong_revision_on_healthz_fails_with_the_rollback_hint(site):
     assert r.returncode == 1
     assert "--rollback" in r.stdout and "medialib-20261201-000000-x.dump" in r.stdout
     assert "last seen: v1.0.0" in r.stdout
+
+
+@pytest.mark.parametrize("step", ["compose build app", "tools migrate", "up -d app"])
+def test_a_failed_build_migrate_or_start_gives_the_way_back(site, step):
+    r = run(site, "v1.1.0", FAIL_DOCKER=step)
+    assert r.returncode == 1
+    assert "--rollback" in r.stdout and "medialib-20261201-000000-x.dump" in r.stdout
+    assert rev(site) == "v1.1.0" and rev(site, "app.prev") == "v1.0.0"   # the new code stays in app/, the old in app.prev/
 
 
 def test_rollback_swaps_back(site):

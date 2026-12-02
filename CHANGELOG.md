@@ -7,8 +7,8 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 ## [1.1.0] - 2026-12-02
 
 Update with `deploy/update.sh v1.1.0`; from an older install, docs/INSTALL.md
-(Update) says how to start. Migrations 0018 and 0030-0038; rebuild the joplin
-image if you use the lists. Change the backup cron lines (`>>`, a new hourly
+(Update) says how to start. Migrations 0018, 0030-0036 and 0038; rebuild
+the joplin image if you use the lists. Change the backup cron lines (`>>`, a new hourly
 health line) and set `ALERT_COMMAND` in `.env`.
 
 - **Alerts for the backups and the health checks** (`ops/backup-alert.sh`):
@@ -43,7 +43,9 @@ health line) and set `ALERT_COMMAND` in `.env`.
   `/api/health` and the console's health badge (D98).
 - **Security: `TRUSTED_PEERS`** in `.env`: when set, the
   `Tailscale-User-Login` header counts only from those addresses (the one
-  Tailscale Serve connects from); unset, as before (D99).
+  Tailscale Serve connects from), which shuts out containers on the app's
+  Docker networks (not processes on the host, which arrive from the same
+  address); unset, as before (D99).
 - **The Joplin lists client is on a network of its own**, so it can't reach
   the console (D99).
 - **The app and tools containers run an init** as PID 1: a stop is quick and
@@ -52,8 +54,8 @@ health line) and set `ALERT_COMMAND` in `.env`.
   `requirements-dev.lock`), `tools/uicheck` has a committed
   `package-lock.json`, a `browser-smoke` job runs the browser checks' smoke
   subset on a made-up library, the Joplin client's Node test runs on Node
-  22, and `.github/dependabot.yml` lists the pip and Joplin npm lock files
-  with version-update pull requests off (D99).
+  22, and `.github/dependabot.yml` watches the pip requirements and the Joplin
+  npm lock with version-update pull requests off (D99).
 - **AGENTS.md**: the working rules for coding agents: tests, the write rule,
   docs each change touches, worktrees, deploys by tag, the private scan.
 - **Docs**: SECURITY.md describes the shared unlock (30 minutes idle, 12

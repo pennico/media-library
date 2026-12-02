@@ -99,10 +99,11 @@ def test_dump_without_an_audit_head_fails(inst):
 
 
 def test_pre_update_dump_goes_to_its_own_folder_unpruned_without_pings(inst, server):
+    os.chmod(inst.dir / "backups", 0o2770)               # as INSTALL makes it: setgid, so new folders keep its group
     r = inst.run("backup-dump.sh", "--pre-update", "v1.1.0 before/the update")
     assert r.returncode == 0, r.stdout + r.stderr
     pre = inst.dir / "backups" / "pre-update"
-    assert os.stat(pre).st_mode & 0o7777 == 0o2770
+    assert os.stat(pre).st_mode & 0o7777 == 0o2770     # inherited setgid kept (no chmod that would drop it)
     files = names(pre)
     assert len(files) == 3
     dump = [f for f in files if f.endswith(".dump")][0]

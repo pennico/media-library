@@ -1082,6 +1082,9 @@ def _newest(pattern):
     return max(files, key=os.path.getmtime) if files else None
 
 
+HEALTH_DB_WAIT_S = 5
+
+
 def health(app):
     """DESIGN.md §5.8: everything that has to be true for the data to be safe."""
     checks = []
@@ -1089,7 +1092,8 @@ def health(app):
     def add(name, ok, detail):
         checks.append({"name": name, "ok": bool(ok), "detail": detail})
     try:
-        with app.pool.connection() as conn:
+        # A short wait: a database that is down should fail "database reachable" well before a poller gives up.
+        with app.pool.connection(timeout=HEALTH_DB_WAIT_S) as conn:
             q = lambda sql, *a: conn.execute(sql, a).fetchone()  # noqa: E731
             v = q("SELECT max(version) AS v FROM meta.schema_migration")["v"]
             add("schema version", v == app.expected_version, "{} (code expects {})".format(v, app.expected_version))
@@ -1196,10 +1200,17 @@ def parse_peers(text):
     parts = [p.strip() for p in (text or "").split(",") if p.strip()]
     if not parts:
         return None
+    nets = []
     try:
-        return [ipaddress.ip_network(p, strict=False) for p in parts]
+        for p in parts:
+            n = ipaddress.ip_network(p, strict=False)
+            # ::ffff:a.b.c.d is an IPv4 peer (peer_trusted compares IPv4 peers as IPv4)
+            if n.version == 6 and n.prefixlen >= 96 and n.network_address.ipv4_mapped:
+                n = ipaddress.ip_network("{}/{}".format(n.network_address.ipv4_mapped, n.prefixlen - 96))
+            nets.append(n)
     except ValueError as e:
         raise ValueError("MEDIALIB_TRUSTED_PEERS: {}".format(e)) from None
+    return nets
 
 
 def peer_trusted(address, networks):

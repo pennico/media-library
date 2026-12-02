@@ -38,7 +38,8 @@ trap on_exit EXIT
 work_sh=$(cat <<'SH'
 umask 027
 dir=$1 name=$2
-if [ ! -d "$dir" ]; then mkdir -p "$dir"; chmod 2770 "$dir"; fi
+# a new folder takes the group (and setgid) of backups/; a chmod here would drop the setgid bit (no CAP_FSETID)
+if [ ! -d "$dir" ]; then (umask 007; mkdir -p "$dir"); fi
 head=$dir/medialib-$name.audit-head.json
 psql -X -At -v ON_ERROR_STOP=1 -d medialib \
   -c "SELECT json_build_object('id', id, 'hash', encode(hash, 'hex'), 'count', row_count) FROM audit.head()" > "$head.tmp"

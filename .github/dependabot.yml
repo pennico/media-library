@@ -1,6 +1,7 @@
 # Dependency updates. Version update pull requests are off (open-pull-requests-limit: 0): versions are pinned
-# and moved by hand (the Joplin client only as far as the Joplin apps accept). These entries put the lock files in
-# view; security alerts and security update pull requests are repository settings.
+# and moved by hand (the Joplin client only as far as the Joplin apps accept). pip reads requirements*.txt (not the
+# .lock files: regenerate those by hand after a change), npm the Joplin client's package-lock.json. Security alerts
+# and security update pull requests are repository settings.
 version: 2
 updates:
   - package-ecosystem: pip

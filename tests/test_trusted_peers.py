@@ -77,3 +77,11 @@ def test_header_counts_only_from_trusted_peers(serve, peers, owner):
     s = _session(serve(peers))
     assert s["owner"] is owner
     assert s["login"] == (OWNER if owner else "")
+
+
+def test_an_ipv4_mapped_entry_matches_the_ipv4_peer():
+    nets = server.parse_peers("::ffff:198.51.100.5, ::ffff:203.0.113.0/120")
+    assert server.peer_trusted("198.51.100.5", nets)
+    assert server.peer_trusted("::ffff:198.51.100.5", nets)
+    assert server.peer_trusted("203.0.113.9", nets)
+    assert not server.peer_trusted("198.51.100.6", nets)

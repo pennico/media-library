@@ -34,20 +34,27 @@ send() {        # TITLE BODY: through ALERT_COMMAND, or into the log only
 }
 
 fail_or_ok() {  # fail|ok KIND TITLE BODY
-  local what=$1 kind=$2 title=$3 body=${4:-} memo today
+  local what=$1 kind=$2 title=$3 body=${4:-} memo today day state
   [[ "$kind" =~ ^[a-z][a-z0-9-]*$ ]] || { echo "backup-alert: bad KIND '$kind'" >&2; return 0; }
   memo=$MEMOS/$kind
   today=$(date +%F)
+  # The memo holds "<day> fail" (told that day, not fixed yet) or "<day> ok" (told, and fixed again that day). One
+  # alert a day per KIND even when a check flaps: a fail after an ok on the same day is not told again.
+  read -r day state < "$memo" 2>/dev/null || { day=; state=; }
   if [ "$what" = fail ]; then
-    if [ "$(cat "$memo" 2>/dev/null)" = "$today" ]; then
+    if [ "$day" = "$today" ]; then
       echo "backup-alert: $kind already told today, not again: $title"
     elif send "$title" "$body"; then
-      mkdir -p "$MEMOS" && printf '%s\n' "$today" > "$memo"
+      mkdir -p "$MEMOS" && printf '%s fail\n' "$today" > "$memo"
       echo "backup-alert: sent: $title"
     fi
-  elif [ -e "$memo" ] && send "$title" "$body"; then
-    rm -f "$memo"
-    echo "backup-alert: sent: $title"
+  elif [ -n "$day" ] && [ "${state:-fail}" = fail ]; then
+    if send "$title" "$body"; then
+      if [ "$day" = "$today" ]; then printf '%s ok\n' "$today" > "$memo"; else rm -f "$memo"; fi
+      echo "backup-alert: sent: $title"
+    fi
+  elif [ -n "$day" ] && [ "$day" != "$today" ]; then
+    rm -f "$memo"          # an ok of an earlier day: nothing left to remember
   fi
   return 0
 }
@@ -79,8 +86,9 @@ health() {
   url=$(env_val HEALTH_URL)
   url=${url:-http://127.0.0.1:8099/api/health}
   echo "health $(date -u +%FT%TZ) $url"
-  # /api/health answers 503 with the same JSON when a check fails, so no -f here
-  if ! answer=$(curl -sS -m 30 "$url" 2>&1); then
+  # /api/health answers 503 with the same JSON when a check fails, so no -f here. It waits at most a few seconds for
+  # the database itself, so a database that is down shows as "database reachable" failing, not as a silent console.
+  if ! answer=$(curl -sS -m 45 "$url" 2>&1); then
     fail_or_ok fail health-console "media-library: the console does not answer" \
       "GET $url: ${answer:0:300}"
     hc HC_PING_HEALTH fail

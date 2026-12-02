@@ -188,18 +188,20 @@ update() {
     say "the compose file changed: installed the new one, the old one is docker-compose.yml.prev"
   fi
 
-  # 4. build, migrate, start, check
-  step docker compose build app
-  step docker compose run --rm tools migrate
-  step docker compose up -d app
+  # 4. build, migrate, start, check. From here on the new code is in app/: any failure says how to go back.
+  step docker compose build app || went_wrong "the build failed (the console still runs the old image)"
+  step docker compose run --rm tools migrate || went_wrong "the migration failed (each migration is one transaction: a failed one left nothing behind, earlier ones of this update stay)"
+  step docker compose up -d app || went_wrong "the console did not start"
   [ "$dry" = 1 ] && { say "would wait for /healthz to report $revision"; return 0; }
-  if ! wait_healthy "$revision"; then
-    say "the update did not come up. To go back:"
-    say "  ${MEDIALIB_DIR:+MEDIALIB_DIR=$MEDIALIB_DIR }$self --rollback"
-    say "and, if a migration ran, restore the pre-update dump: $(newest_pre_update)"
-    exit 1
-  fi
+  wait_healthy "$revision" || went_wrong "the update did not come up"
   say "done: $revision is running; the code before it is in app.prev/"
+}
+
+went_wrong() {   # after the swap: what failed, and the way back
+  say "$1. To go back:"
+  say "  ${MEDIALIB_DIR:+MEDIALIB_DIR=$MEDIALIB_DIR }$self --rollback"
+  say "and, if a migration ran, restore the pre-update dump (docs/INSTALL.md, Rollback): $(newest_pre_update)"
+  exit 1
 }
 
 main() {

@@ -68,7 +68,7 @@ def test_a_failing_check_is_one_alert_with_its_name_and_detail(inst, server, sta
     r = health(inst, server, checks(**{name: detail}))
     assert r.returncode == 1
     assert inst.alerts() == [["--prio", "high", "--", "media-library: {} failing".format(name), detail]]
-    assert inst.memo("health-" + slug) == datetime.date.today().isoformat()
+    assert inst.memo("health-" + slug) == datetime.date.today().isoformat() + " fail"
     assert server.hc("health") == ["start", "fail"]
 
 
@@ -92,10 +92,32 @@ def test_a_note_when_the_check_passes_again_and_only_once(inst, server):
     r = health(inst, server, checks())
     assert r.returncode == 0
     assert inst.alerts()[-1][3] == "media-library: restore test ok and < 8 days passes again"
-    assert inst.memo("health-" + slug) is None
+    assert inst.memo("health-" + slug) == datetime.date.today().isoformat() + " ok"
     health(inst, server, checks())
     assert len(inst.alerts()) == 2
     assert server.hc("health") == ["start", "fail", "start", "success", "start", "success"]
+
+
+def test_a_flapping_check_is_told_once_a_day(inst, server):
+    name, slug, detail = STAGES["a"]
+    for _ in range(3):                      # fail, ok, fail, ok, ... within one day
+        health(inst, server, checks(**{name: detail}))
+        health(inst, server, checks())
+    assert [a[3] for a in inst.alerts()] == ["media-library: restore test ok and < 8 days failing",
+                                            "media-library: restore test ok and < 8 days passes again"]
+    # the next day it is told again, and an ok of an earlier day is forgotten
+    (inst.dir / "state" / "backup-alerts" / ("health-" + slug)).write_text(yesterday() + " ok\n")
+    health(inst, server, checks())
+    assert inst.memo("health-" + slug) is None
+    health(inst, server, checks(**{name: detail}))
+    assert len(inst.alerts()) == 3
+
+
+def test_fail_ok_fail_of_a_job_on_one_day_is_one_alert(inst):
+    for what in ("fail", "ok", "fail", "ok"):
+        inst.run("backup-alert.sh", what, "dump", "media-library: the database dump " + what, "x")
+    assert [a[3] for a in inst.alerts()] == ["media-library: the database dump fail",
+                                            "media-library: the database dump ok"]
 
 
 def test_a_check_no_longer_listed_is_told_fixed_once_all_pass(inst, server):
@@ -104,7 +126,7 @@ def test_a_check_no_longer_listed_is_told_fixed_once_all_pass(inst, server):
     assert inst.alerts()[-1][3:] == ["media-library: database reachable failing", "OperationalError"]
     assert health(inst, server, checks()).returncode == 0
     assert inst.alerts()[-1][3] == "media-library: database-reachable passes again"
-    assert inst.memo("health-database-reachable") is None
+    assert inst.memo("health-database-reachable") == datetime.date.today().isoformat() + " ok"
 
 
 def test_console_down_or_unreadable_is_an_alert(inst, server, tmp_path):
@@ -117,7 +139,7 @@ def test_console_down_or_unreadable_is_an_alert(inst, server, tmp_path):
     inst.add_env("HEALTH_URL={}/api/health".format(server.url))
     assert health(inst, server, (502, "<html>Bad gateway</html>")).returncode == 1
     assert len(inst.alerts()) == 1
-    assert inst.memo("health-console") == datetime.date.today().isoformat()
+    assert inst.memo("health-console") == datetime.date.today().isoformat() + " fail"
     assert health(inst, server, checks()).returncode == 0
     assert inst.alerts()[-1][3] == "media-library: the console answers again"
 
@@ -135,7 +157,7 @@ def test_fail_and_ok_modes_never_fail_the_caller(inst):
     assert inst.run("backup-alert.sh", "ok", "base", "t", "b").returncode == 0
     assert len(inst.alerts()) == 1                                  # base had not failed: no note
     assert inst.run("backup-alert.sh", "ok", "dump", "works again", "b").returncode == 0
-    assert inst.alerts()[-1][3] == "works again" and inst.memo("dump") is None
+    assert inst.alerts()[-1][3] == "works again" and inst.memo("dump") == datetime.date.today().isoformat() + " ok"
     assert inst.run("backup-alert.sh", "fail", "Bad Kind!", "t").returncode == 0
     assert inst.run("backup-alert.sh", "nonsense").returncode == 0
 
