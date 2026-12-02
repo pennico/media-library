@@ -82,6 +82,64 @@ def test_pictures_too_costly_to_decode_are_refused(no_decode):
         covers.inspect(webp.getvalue())                       # 9 MP WebP: libwebp needs about 16 bytes a pixel
 
 
+def jpeg_head(width, height, sof=0xC2, sampling=0x11, scan=3):
+    """The headers of a 3-component JPEG of any size and no picture data: Pillow reads up to the first scan's header.
+    sof 0xC2 = progressive, 0xC0 = baseline; sampling of the first component (0x11 = 4:4:4, 0x22 = 4:2:0); scan = the
+    components in the first scan (fewer than 3: a baseline JPEG in several scans)."""
+    frame = struct.pack(">BHHB", 8, height, width, 3) + bytes([1, sampling, 0, 2, 0x11, 1, 3, 0x11, 1])
+    first = bytes([scan]) + b"".join(bytes([i + 1, 0]) for i in range(scan)) + bytes([0, 63, 0])
+    return (b"\xff\xd8\xff" + bytes([sof]) + struct.pack(">H", 2 + len(frame)) + frame
+            + b"\xff\xda" + struct.pack(">H", 2 + len(first)) + first + bytes(64) + b"\xff\xd9")
+
+
+def test_jpegs_in_several_scans_count_their_full_size_coefficients(tmp_path, no_decode):
+    # libjpeg keeps every coefficient of a progressive JPEG at full size, whatever the draft: about 6 bytes a pixel
+    # at 4:4:4, so a 40 MP one of under 1 MB took about 290 MB to scale down
+    for sampling in (0x11, 0x22):
+        with pytest.raises(covers.CoverError, match="too many pixels for a progressive JPEG"):
+            covers.inspect(jpeg_head(6400, 6250, sampling=sampling))
+        with pytest.raises(covers.CoverError):
+            covers.CoverStore(str(tmp_path)).put(jpeg_head(6400, 6250, sampling=sampling))
+    with pytest.raises(covers.CoverError, match="too many pixels"):
+        covers.inspect(jpeg_head(6400, 6250, sof=0xC0, scan=1))       # baseline, one component a scan
+    assert covers.inspect(jpeg_head(6400, 6250, sof=0xC0))["width"] == 6400    # one scan: decoded as it is read
+    assert not (tmp_path / "covers").exists()
+
+
+def test_coefficients_follow_the_jpegs_subsampling():
+    def coefficients(**options):
+        out = io.BytesIO()
+        Image.new("RGB", (400, 304), (40, 50, 60)).save(out, "JPEG", **options)
+        with Image.open(io.BytesIO(out.getvalue())) as im:
+            return covers.coefficient_bytes(im)
+    assert coefficients(progressive=True, subsampling=0) == 400 * 304 * 6
+    assert coefficients(progressive=True, subsampling=2) == 400 * 304 * 3
+    assert coefficients(subsampling=0) == coefficients(subsampling=2) == 0
+
+
+def test_thumbnails_of_a_progressive_jpeg_count_its_coefficients(tmp_path, monkeypatch):
+    class Turns:
+        taken = 0
+
+        def __enter__(self):
+            Turns.taken += 1
+
+        def __exit__(self, *exc):
+            return False
+    for name, options in (("progressive", {"progressive": True, "subsampling": 0}), ("baseline", {"subsampling": 0})):
+        Image.new("RGB", (800, 600), (70, 80, 90)).save(tmp_path / (name + ".jpg"), "JPEG", **options)
+    monkeypatch.setattr(covers, "_HEAVY", Turns())
+    monkeypatch.setattr(covers, "HEAVY_BYTES", 1_000_000)     # the progressive one keeps 2.9 MB at any draft scale
+    covers.make_thumb(str(tmp_path / "baseline.jpg"), str(tmp_path / "t.jpg"), 160)
+    assert Turns.taken == 0                                   # a 200x150 draft: light
+    covers.make_thumb(str(tmp_path / "progressive.jpg"), str(tmp_path / "t.jpg"), 160)
+    assert Turns.taken == 1                                   # heavy: takes its turn
+    monkeypatch.setattr(covers, "DECODE_BYTES", 2_000_000)
+    with pytest.raises(covers.CoverError, match="too many pixels"):
+        covers.make_thumb(str(tmp_path / "progressive.jpg"), str(tmp_path / "t.jpg"), 160)
+    covers.make_thumb(str(tmp_path / "baseline.jpg"), str(tmp_path / "t.jpg"), 160)
+
+
 def test_only_jpeg_png_and_webp_are_opened():
     gif = io.BytesIO()
     Image.new("RGB", (100, 150), (1, 2, 3)).save(gif, "GIF")
