@@ -142,12 +142,15 @@ def test_an_unexpected_stop_still_writes_ok_false(inst):
     assert j["ok"] is False and j["error"].startswith("stopped at line ")
 
 
-def test_no_completed_base_backup(inst):
+def test_no_completed_base_backup(inst, server):
     base = inst.dir / "backups" / "base"
-    for d in (BASE_DIR, "20261128-025000"):
+    for d in (BASE_DIR, "20261128-025000"):          # left: a .tmp with a manifest, a folder without one
         (base / d / "backup_manifest").unlink()
     assert run(inst).returncode == 1
     assert result(inst)["error"] == "no base backup yet"
+    assert inst.alerts()[0][3:] == ["media-library: the restore test failed",
+                                    "no base backup yet; details in backups/restore-test.log"]
+    assert server.hc("restore") == ["start", "fail"]
 
 
 def test_no_dump(inst):
