@@ -1,5 +1,8 @@
 # media-library: design (phase 0)
 
+Current as of 1.1.0 and the changes since (CHANGELOG.md, Unreleased). §9 and
+§10 are the first designs, kept as history.
+
 Status: the design behind 0.1.0, written before any app code and kept up to
 date with it. It was checked against a real Yamtrack + Calibre-Web Automated
 library of about 150 books (§0). "The owner" is the one person whose library
@@ -179,15 +182,19 @@ version and ICU as production.
  │    • console page + JSON API + covers                                    │
  │    • pool "app"      → role ml_app       (reads + writes, audited)       │
  │    • pool "visuals"  → role ml_readonly  (stats.* views only)            │
- │            │ internal network "medialib" (no host port)                  │
+ │            │ internal network "db" (no host port, no route out)          │
  │  medialib-db   (postgres:18.6-bookworm, checksums, WAL archive)          │
  └──────────────────────────────────────────────────────────────────────────┘
    <install dir>/{pgdata, wal-archive, backups, media/covers}
        └── the host's file backup (e.g. restic/Backrest) snapshots it
 ```
 
-The importer and the metadata fill run as one-off commands in the app
-container (`docker compose run --rm app medialib import …`).
+The importer and the metadata fill run as one-off commands in the `tools`
+service, which uses the app's image (`docker compose run --rm tools import …`).
+The app and `tools` are also on a second network, `egress`, for the provider
+lookups and cover downloads; the database is only on `db`. The optional Joplin
+client (§22) has its own network, `joplin_egress`, and cannot reach the
+console.
 
 Schemas:
 
@@ -399,6 +406,14 @@ UNIQUE `(edition_id, source_url)`. Alternatives (the Open Library cover that
 Apple replaced, the Apple cover the owner rejected) are kept as non-chosen rows
 with a URL only, so the console can offer them later.
 
+Pixel limits (`medialib/covers.py`, D92): only JPEG, PNG and WebP are opened.
+A cover is refused above `MAX_PIXELS` (40 MP) or when `decode_bytes()` exceeds
+`DECODE_BYTES` (128 MB). Covers above `STORE_PIXELS` (12 MP) are stored at half
+width and height, so a stored cover is at most 10 MP and every stored cover can
+be thumbnailed within the app's 256 MB. `make_thumb` refuses before decoding
+(`CoverError`); `warm_thumbs` skips such a cover once, and `GET /thumbs`
+answers 404.
+
 **Other lookups:** `catalog.language` (`code char(3)` ISO 639-3 PK, `bcp47`,
 `name_en`, `sort_collation` e.g. `catalog.sort_da`; seeded with the languages in the
 data plus the obvious neighbours), `catalog.data_source` (§4.4),
@@ -476,6 +491,18 @@ tables, checked at commit):
 The console changes status through one API call that also opens or closes
 the reading in the same transaction ("Mark as reading" opens one today; "Read"
 closes it today).
+
+- **A series follows its seasons (D93):** with no watch in progress and a
+  finished watch, it is Abandoned when a regular season (number > 0) that had
+  aired by its last finished watch has no watch, else Watched. A whole-series
+  watch covers the seasons aired by its end (all of them when undated).
+  Abandoned with a dropped watch stays; Watched set by hand stays. The
+  commit-time check accepts a series Abandoned with a finished watch alone
+  (migration 0036). `medialib series-status [--apply]` brings older rows in
+  line (a dry run unless `--apply`).
+- **A read date wins** over To read / Reading in Edit mode and Edit all (D93).
+- Started and ended dates are not after today (one day of slack for the
+  browser's local day).
 
 **`library.tag`**: `kind ∈ genre/tag`, `name` (label), UNIQUE
 `(kind, f_unaccent(lower(name)))`. **`library.item_tag`**: `(item_id, tag_id)`
@@ -569,10 +596,24 @@ session_user`, `reason text` (optional `ml.reason`, e.g. "importer run 3"),
   serialised with a transaction-level advisory lock, which is fine for one
   writer. `audit.verify(from_id)` recomputes the chain and returns the first
   broken id; the health check runs it incrementally.
+- **What the chain detects:** a row changed or removed in the middle while
+  the later hashes are left alone. On its own it does **not** detect rows
+  deleted at the end, an emptied table or a recomputed chain. Those are caught
+  by comparing the head kept outside the database (D94): `audit.head()`
+  (0033) gives the newest row's id and hash and the row count; the health
+  check keeps the last head it saw in `state/audit-head.json` ("audit chain
+  head kept", §5.8), each dump has its head beside it (§5.5), and the restore
+  test checks that head in both restored copies (§5.6).
+- **What is audited:** every change to `catalog.*` and `library.*`.
+  `ingest.*` (runs, id map, source records, series suggestions) and `sync.*`
+  (Readest positions, Joplin notes and list lines) are feed bookkeeping and
+  not audited; what they cause in `catalog` and `library` is.
 - The console's detail sheet shows a book's history ("rating 8 → 9, 2026-10-19,
   yamtrack") from `audit.change` (the app role has SELECT).
 - Imported Yamtrack history (`app_historicalbook` `~` rows) is inserted as
   audit rows with their original timestamps, client `import:yamtrack-history`.
+  Since D94 `ml_app` has no EXECUTE on `audit.record_external`, so a history
+  import needs a one-off grant (revoked after the run).
 
 ### 4.6 Ingest
 
@@ -640,7 +681,7 @@ Every one of these gets a negative test in phase 1 (the bad write must fail).
 |---|---|---|
 | `ml_owner` | no | owns all schemas and objects |
 | `ml_migrator` | yes | `GRANT ml_owner TO ml_migrator WITH INHERIT FALSE, SET TRUE` (PG 16+): no owner rights until `SET ROLE ml_owner`, which `migrate` does explicitly. Runs migrations and maintenance (purge) |
-| `ml_app` | yes | USAGE on catalog/library/ingest/stats; SELECT/INSERT/UPDATE on catalog.*, library.*, ingest.*; DELETE only on link tables; SELECT on `audit.change`; no DDL, no TRUNCATE. `statement_timeout 10s`, `idle_in_transaction_session_timeout 60s`, `CONNECTION LIMIT 10` |
+| `ml_app` | yes | USAGE on catalog/library/ingest/stats; SELECT/INSERT/UPDATE on catalog.*, library.*, ingest.*; DELETE only on link tables; SELECT on `audit.change`; no DDL, no TRUNCATE. Since D94: UPDATE on `library.platform` only for `position`, no EXECUTE on `audit.record_external`. `statement_timeout 10s`, `idle_in_transaction_session_timeout 60s`, `CONNECTION LIMIT 10` |
 | `ml_readonly` | yes | USAGE + SELECT on `stats` only; `default_transaction_read_only = on`, `statement_timeout 5s`, `CONNECTION LIMIT 5` |
 | `postgres` | yes (socket) | superuser for initdb, extensions, backups and restores inside the DB container only; never used by the app |
 
@@ -660,8 +701,8 @@ one host. TLS is terminated by Tailscale Serve for the browser.
 - `postgres:18.6-bookworm`, `initdb` args: `--locale-provider=builtin
   --builtin-locale=C.UTF-8 --encoding=UTF8 --data-checksums --wal-segsize=1`
   (1 MB WAL segments keep the archive small for a database this quiet).
-- No `ports:`. Only the internal network `medialib` (the app reaches it by
-  name).
+- No `ports:`. Only the internal network `db` (no route out; the app reaches
+  the database by the name `db`).
 - `security_opt: no-new-privileges`, `cap_drop: ALL` plus only what the official
   entrypoint needs (`CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `SETGID`, `SETUID`),
   `mem_limit: 512m`, `shm_size: 128m`, `pids_limit`, healthcheck `pg_isready`,
@@ -693,15 +734,26 @@ Four layers, cheapest first:
 
 1. **Row-level undo**: `audit.change` has every old value; the console can
    restore a field or a deleted book without touching backups.
-2. **Logical dump** 4× a day (cron), a few minutes before each run of the
-   host's file backup:
+2. **Logical dump** 4× a day (`ops/backup-dump.sh`, cron), a few minutes
+   before each run of the host's file backup:
    `pg_dump -Fc medialib` + `pg_dumpall --globals-only --no-role-passwords`
-   → `backups/dumps/`, keep 14 days. Portable across major versions.
+   → `backups/dumps/`, keep 14 days. Portable across major versions. Just
+   before `pg_dump`, the audit chain head (`audit.head()`: id, hash, row
+   count, §4.5) is written beside the dump as
+   `medialib-<ts>.audit-head.json`, so every row up to it is in the dump; it
+   is pruned with the dump. `backup-dump.sh --pre-update [LABEL]` writes into
+   `backups/pre-update/` instead, which is never pruned (old ones are removed
+   by hand): the way back before an update (§5.7).
 3. **PITR**: WAL archive (continuous, gzip, `archive_timeout` 1 h) plus a nightly
-   base backup at 02:50 (`pg_basebackup -Ft -z -X fetch --checkpoint=fast
-   --manifest-checksums=SHA256`, then `pg_verifybackup`), keep 7; WAL older than
-   the oldest kept base backup is pruned with `pg_archivecleanup`. Restores to
-   any second within 7 days, as long as the disk is intact.
+   base backup at 02:50 (`ops/backup-base.sh`: `pg_basebackup -Ft -z -X fetch
+   --checkpoint=fast --manifest-checksums=SHA256` into `<ts>.tmp`, then
+   `pg_verifybackup`, then renamed to `<ts>`), keep 7; WAL older than the
+   oldest kept base backup is pruned with `pg_archivecleanup`. Only completed
+   folders named like a backup (UTC `yyyymmdd-HHMMSS`) count: for the 7 kept,
+   for the oldest when WAL is pruned, for the health check and for the restore
+   test. A failed run's `.tmp` is removed by the next run, and a lock
+   (`backups/.base.lock`) keeps two runs apart. Restores to any second within
+   7 days, as long as the disk is intact.
 4. **The host's file backup** (restic, Backrest, …) snapshots the install
    directory (dumps, base backups, WAL archive), ideally to a second disk and
    off site. If the server's disk dies, the worst case is losing the time since
@@ -710,31 +762,80 @@ Four layers, cheapest first:
 At this size the dump is a few MB and a base backup tens of MB. PG 17
 incremental backups are not worth the complexity here.
 
+**Alerts.** The jobs run from cron, which nobody reads, so a failure is sent
+on. `ops/backup-alert.sh` runs `ALERT_COMMAND` from `.env` (a notifier command
+that gets the title and the body as its last two arguments; empty: the alert
+only goes to the job's log). Each kind (`dump`, `base`, `restore-test`, and
+one per health check, §5.8) is told at most once a day, and once more when it
+works again. Each job can also ping a healthchecks.io-style URL (start,
+success or fail) named in `secrets/healthchecks.env` (`HC_PING_DUMP`,
+`HC_PING_BASE`, `HC_PING_RESTORE`, `HC_PING_HEALTH`), so a job that does not
+run at all is noticed too; a pre-update dump does not ping. Neither an alert
+nor a ping ever fails the job. Cron appends each job's output to
+`backups/<job>.log`; above 1 MB it moves to `<job>.log.1` (one old copy is
+kept).
+
 ### 5.6 Tested restore
 
-`ops/restore-test.sh` (weekly cron, e.g. Sunday 04:00 after the backups; also run
-on demand):
+`ops/restore-test.sh` (weekly cron, Sunday 04:00 after the backups; also run
+on demand) works in a throwaway `postgres:18.6-bookworm` container with no
+network on a temp directory:
 
-1. starts a throwaway `postgres:18.6-bookworm` container with no network on a
-   temp directory;
-2. **PITR path**: unpacks the latest base backup, replays the archived WAL to
-   the end, starts, then runs `pg_amcheck --heapallindexed`, `audit.verify()`
-   and row counts per table;
-3. **dump path**: restores the latest `pg_dump` into a fresh database and
-   compares row counts and the audit chain head with the PITR result;
-4. writes `backups/restore-test.json` (ok/failed, timings, counts), which the
-   health check reads; failure → ntfy.
+1. **Where the live database is**: it reads the live WAL position, switches
+   to a new WAL file and waits (up to 180 s) until the file holding that
+   position is in the archive. This is all it does to the live database.
+2. **PITR path**: the newest completed base backup (a `yyyymmdd-HHMMSS`
+   folder with a `backup_manifest`, never a `.tmp`), the archived WAL replayed
+   to the end, promoted. The copy must have replayed at least to the live
+   position of step 1. Then `pg_amcheck --heapallindexed`, `data_checksums`
+   on, `audit.verify()` and row counts per table.
+3. **dump path**: the newest dump restored into a fresh database,
+   `audit.verify()` and row counts.
+4. **Comparisons**:
+   - the dump's audit head (the file beside it; none means a failure) must be
+     in both restored copies, with the same hash and the same number of rows
+     up to it (`audit.head(id)`): this catches a chain cut at the end,
+     emptied or rewritten;
+   - the dump has no more `audit.change` rows than the PITR copy;
+   - every `catalog` and `library` table with rows in the PITR copy has rows
+     in the dump, and the counts differ by at most 100 rows or 20 % (rows
+     deleted after the dump, e.g. by purge-trash, are fine).
+5. It writes `backups/restore-test.json`: ok, start and finish, an `errors`
+   list, and per path the base backup or dump, seconds, the `audit.verify`
+   result, `audit_head` and row counts (the PITR part also the checksums, the
+   live position, its WAL file and the position replayed to). Every failure,
+   a script that stops early included, writes `"ok": false` with the reasons,
+   so an old ok never stays. The health check reads the file (§5.8). A failure
+   is an alert (at most one a day, §5.5) and a fail ping (`HC_PING_RESTORE`);
+   the first pass after it, a note.
 
 Both paths are also run in this container during phase 1 against the
 development cluster, and the result goes in the phase 1 report.
 
 ### 5.7 Upgrades
 
+- **The app** (`deploy/update.sh <tag>`; a commit on main is allowed, with a
+  warning): it refuses a source clone with changes to tracked files and a
+  revision that is not on `origin/main`; takes a pre-update dump (§5.5), and
+  without one does not update; writes the revision with `git archive` into
+  `app.new/`, plus `app.new/REVISION` (`git describe --tags --always`); keeps
+  the installed code as `app.prev/`; installs a changed compose file (the old
+  one as `docker-compose.yml.prev`); builds, runs `migrate`, starts the app,
+  and waits up to 120 s for `/healthz` to report the new revision, else prints
+  the rollback command and exits 1. `--dry-run` prints the steps.
+  `deploy/update.sh --rollback` swaps `app/` and `app.prev/` (and the compose
+  file) back, builds and starts. A migration that ran since is not undone that
+  way: restore the pre-update dump.
+- **Revision and stop**: the image has the revision baked in (`COPY REVISION
+  /app/REVISION`); the app reads `MEDIALIB_REVISION`, else that file, else
+  "unknown", and shows it in `/healthz` and `/api/health`. The app and `tools`
+  run with `init: true`: a small init as PID 1 passes SIGTERM on, so a stop or
+  a recreate is quick and clean.
 - **Minor** (18.6 → 18.7): change the tag, `docker compose up -d db`, done
   (same on-disk format).
-- **Major** (18 → 19, later): `ops/major-upgrade.sh`: final dump, new cluster
-  on the new image, restore, verify, swap. This is the same procedure as the
-  weekly restore test, so it is already rehearsed.
+- **Major** (18 → 19, later): not scripted yet. By hand: a final dump, a new
+  data folder on the new image, restore the dump, verify (the restore test's
+  checks), swap. The weekly restore test already rehearses the restore part.
 - **Base OS / ICU** (bookworm → trixie, ICU 72 → 76): after the switch,
   `REINDEX` the indexes on `catalog.sort_*` collations and run `ALTER COLLATION …
   REFRESH VERSION`. The health check reports the drift until this is done.
@@ -742,13 +843,39 @@ development cluster, and the result goes in the phase 1 report.
 
 ### 5.8 Health check
 
-- Docker: DB `pg_isready`; app `GET /healthz` (DB ping + migration version
-  matches the code).
-- `GET /api/health` (shown in the console footer; can feed Uptime Kuma):
-  `data_checksums = on`, checksum failures (`pg_stat_database`), archiver
-  (`pg_stat_archiver`: last archived < 2 h, no failure since), last dump < 7 h,
-  last base backup < 26 h, last restore test ok and < 8 days, collation version
-  drift, `audit.verify` since the last verified id, pending migrations.
+- Docker: DB `pg_isready`; app `GET /healthz`: a pooled connection within
+  2 s (the image's probe allows 4 s), the migration version matches the code,
+  and the `revision`. When every connection is in use it answers 503
+  `{"ok": false, "error": "busy"}` (the database itself may be fine);
+  `PoolTimeout` or the psycopg error's name when the database cannot be
+  reached.
+- `GET /api/health` (open without an unlock; 503 with the same JSON when a
+  check fails; a top-level `revision`) checks:
+  - schema version (the code's migrations all applied);
+  - `data_checksums = on`, and no checksum failures (`pg_stat_database`);
+  - WAL archiving: `archive_mode` on, no failure after the last success, and a
+    segment archived within 2 h (before the first one since the server started
+    or its statistics were reset, that start counts);
+  - collation version drift (sort collations match the ICU library);
+  - audit chain intact (`audit.verify` since the last verified id);
+  - audit chain head kept (D94): the head the check saw last, kept in
+    `state/audit-head.json`, is still there with the same hash and row count.
+    After a restore to an older point that was meant, it stays red until
+    `state/audit-head.json` is removed and the app restarted (the head is also
+    kept in memory);
+  - the Joplin feed and the Joplin lists ran ok < 3 h ago (once they run);
+  - last dump < 7 h, last completed base backup < 26 h, last restore test ok
+    and < 8 days;
+  - "database reachable" fails when the database cannot be reached.
+- **Who reads it**: the console's top bar has a badge beside the key bar: a
+  quiet dot when every check passes, "n checks failing" when some fail, and a
+  click opens the list (failing checks first, the revision at its foot). It is
+  read on load, on focus and every 10 minutes, locked or not; on a phone it
+  shows only when something fails. The Sync page's Joplin pills say "late"
+  after 3 h (`lateAfterHours` in `/api/reading-apps`). `ops/backup-alert.sh
+  health` (hourly cron) sends each failing check as its own alert kind (§5.5),
+  and a console that does not answer as one more. An external uptime monitor
+  can watch it too.
 
 ---
 
@@ -785,7 +912,8 @@ Rules (from the brief and the book-library decisions):
 A superseded edition is recognised by Yamtrack's ids: on 2026-10-18 every
 `app_book` row was created together with an `app_item` of the same id; where
 `app_book N` now points at a newer item and item `N` has no entry, item `N` is
-the edition the entry was moved off (the titles confirm all 9).
+the edition the entry was moved off (the titles confirm all 9). Since D95
+such an edition is added only when the book has no CWA edition.
 
 Expected totals: 154 books + 1 movie + 1 series; 163 editions (154 primary);
 156 entries, all with a status; 91 readings; 18 files; 156 chosen covers.
@@ -926,6 +1054,8 @@ class Provider:
 - Implemented (phase 2): `medialib/fill/` with Apple Books and Open Library
   (search, ISBN, edition id), stubs for Google Books, Wikidata and DBC; the
   console's "+ Add book" and "Fill missing" use it.
+- `/api/lookup` answers `{token, candidates, failed}`; `failed` lists the
+  providers (`apple`, `openlibrary`, `google`) that didn't answer.
 
 ---
 
@@ -943,22 +1073,36 @@ class Provider:
   |---|---|---|
   | `psycopg[binary]` | 3.3.6 | driver (binary wheel bundles libpq) |
   | `psycopg-pool` | 3.3.3 | connection pools (app, visuals) |
-  | `Pillow` | 12.3.0 | validate uploaded/downloaded images (real JPEG/PNG, size), make shelf thumbnails (1400 px Apple covers are too heavy for a phone grid). 13.0.0 is eight days old, so not yet |
+  | `Pillow` | 13.0.0 | validate uploaded/downloaded images (real JPEG/PNG, size), make shelf thumbnails (1400 px Apple covers are too heavy for a phone grid) |
+  | `cryptography` | 50.0.2 | passkey (Touch ID / Face ID) signatures for the unlock |
 
-  Development only: `pytest 9.1.1`, `playwright 1.63.0` (headless UI checks, if
-  Chromium runs in this container).
+  Development only: `pytest 9.1.1`, `playwright 1.64.1` (headless UI checks,
+  `tools/uicheck/package.json`, if Chromium runs in this container).
 - **No web framework.** `http.server.ThreadingHTTPServer` plus a small router,
   like agent-console: JSON API, static page, cover files. It sits behind Tailscale
   Serve on the tailnet only, with a single user. Requests are size-limited,
   JSON-only writes, with Origin and `Tailscale-User-Login` checks (writes only
   from the owner's login, `OWNER_LOGIN`, as in agent-console).
+- **Database connections (D15, D94).** The app pool (4 connections) is the
+  server's whole database concurrency. Routes that call a provider get a
+  `Lease` (`medialib/lease.py`): a connection is taken on the first database
+  call and given back before each network call, and the write takes a short
+  one afterwards. `/api/lookup` and `/api/tmdb/search` take none. `/healthz`
+  waits 2 s for a connection (the image's probe allows 4 s) and answers 503
+  `{"ok": false, "error": "busy"}` when every connection is in use, or
+  `{"error": "PoolTimeout" | <psycopg error>}` when the database cannot be
+  reached (§5.8).
+- **Unlock lockout.** The lockout answer (429) carries `retryAfter` in
+  seconds, and its text gives the minutes left. It names Touch ID / Face ID
+  only when a passkey is stored. From the third wrong password the 401 says
+  how many tries are left.
 - **Front end:** one `index.html`, vanilla JS, no build step, the agent-console
   tokens (`--bg`, `--panel`, `--accent: #2f6f5b`…, dark/light, phone layout),
   charts as inline SVG.
 
 ---
 
-## 9. Console (phase 3), as designed
+## 9. Console (phase 3), as designed (history)
 
 - Left pane: segmented switch **Database | Visuals**; under it **Books**,
   **Movies**, **Series** (the last two show an empty state).
@@ -982,7 +1126,7 @@ class Provider:
 
 ---
 
-## 10. Deploy (phase 4), as designed
+## 10. Deploy (phase 4), as designed (history)
 
 - An install directory with `docker-compose.yml` (db + app + one-off `tools`),
   secrets as files, `.env` settings, the `ops/` scripts (dump, base backup,
@@ -991,6 +1135,9 @@ class Provider:
 - It reads a copy of the Yamtrack/CWA data and writes nothing to them, so it
   can run next to them and be removed with `docker compose down`,
   `tailscale serve --https=<port> off` and deleting the folder.
+- Today: updates go by tag with `deploy/update.sh` (§5.7), the image has its
+  `REVISION` baked in, and the app runs with `init: true`, so SIGTERM is
+  passed on and a stop is quick.
 
 ---
 
@@ -1048,8 +1195,9 @@ them.
   request must carry the owner's Tailscale login, like console writes. Ten
   minutes' lockout after 20 wrong logins. `/users/create` answers 201 only to
   the configured login (Readest "registers" when a first login fails), 402
-  otherwise. These paths skip the console's Origin and `X-Console-Action`
-  checks: Readest sends `Origin: tauri://localhost` through its native HTTP
+  otherwise. It refuses non-JSON bodies with 415 (D92), and only tries with
+  the configured user name count towards the lockout. These paths skip the
+  console's Origin and `X-Console-Action` checks: Readest sends `Origin: tauri://localhost` through its native HTTP
   client, and there is no cookie to protect.
 - **Which book (D31).** A document id is the KOReader partial MD5 of the
   reader's copy. It names a book through `edition_file.kosync_md5` or
@@ -1071,6 +1219,10 @@ them.
 - **Files (D35).** The catalog lists books with a file in the store.
   `medialib adopt-files SNAPSHOT` copies the imported CWA files there
   (verified by sha256; locked books skipped), and a re-import keeps them there.
+  When a stored EPUB is attached to an edition, its live `storage = 'cwa'`
+  rows are soft-deleted and their `kosync_md5` kept as a `document_alias`
+  (source `cwa`), so Readest's copies still find the book (D95). Without a
+  snapshot, `adopt-files` only does this for CWA rows an upload replaced.
 
 ### 13.2 Joplin review notes
 
@@ -1102,6 +1254,11 @@ templates skipped), and writes them as the owner, client `joplin:<note id>`
   date describes the latest reading already there.
 - **Runs** are `ingest.run` rows (tool `joplin`, a `summary`); the health check
   wants the last one ok and under 3 hours old once the feed exists.
+- **The Sync page** reads `/api/reading-apps`: per feed `lateAfterHours` (3,
+  the health check's limit), `joplin.deleted` (`[{title, kind, problem,
+  seen}]`, notes set aside because their item was deleted for good) and
+  `documents[].unknownFile` (a Readest document that matches no stored file
+  and no alias).
 
 ---
 
@@ -1124,6 +1281,32 @@ source ids, so **a re-import does not bring a deleted book back** (reported
 as "deleted by you"). A Joplin note whose book was deleted for good is set
 aside (`state = 'deleted'`) until the note changes. Adding a book whose ISBN
 is in the Trash says so instead of creating a twin.
+
+The daily purge-trash also deletes what deletions leave behind (D95), after
+the same `--days`: the `library.shelf_item` rows of shelves soft-deleted that
+long ago (the shelf rows themselves stay soft-deleted), and people with no
+contribution, none removed within `--days` (read from `audit.change`) and
+created before that, through `catalog.purge_people(days)` (0038; `SECURITY
+DEFINER`, like `library.purge_item`; it refuses a wait under 1 day).
+
+**Undo of a delete (D93).** Moving to the Trash, deleting a reading and
+deleting a section are soft and have restore routes, so an Undo keeps ids,
+places and history:
+
+| Route | Answer / body |
+|---|---|
+| `POST /api/items/<id>/trash` | `{ok, deletedAt}` |
+| `POST /api/items/<id>/restore {expect?}` | `{ok}` |
+| `DELETE /api/readings/<id>` | `{ok, deletedAt}` |
+| `POST /api/readings/<id>/restore {expect?}` | the item's detail |
+| `DELETE /api/sections/<id>` | `{ok, items, deletedAt}` |
+| `POST /api/sections/<id>/restore {items, expect?}` | `{ok}` |
+| `POST /api/bulk` `trash` / `restore` | trash adds `trashed {id: deletedAt}`; restore takes `expect {id: deletedAt}` |
+
+`expect` is what the page last saw (the `deletedAt` the delete answered; for
+`POST /api/shelves/<id>/order` and `/api/groups/<id>/order`, the item ids in
+order). When it differs, the answer is 409 "Changed elsewhere, not undone".
+Undo writes are audited with reason `undo`.
 
 ### 14.2 Categories
 
@@ -1166,7 +1349,10 @@ toolbar, and the editor offers it grouped.
 - **Add from an EPUB** (D39): `medialib/epubmeta.py` reads the OPF safely
   (in memory, entity-free, size caps, a repair pass for broken XML): title,
   authors and roles, language, ISBNs (also the print ISBN in `dc:source`),
-  publisher, date, description, subjects, series and the cover. The book is
+  publisher, date, description, subjects, series and the cover.
+  `epubmeta.open_zip` is the only way an uploaded EPUB is opened: the entry
+  and directory caps (D92) come before `zipfile` parses the directory, and the
+  unpacked-size cap after. The book is
   looked up by ISBN, then by title and author. You pick a match, or add it
   "as the file says"; the file is attached, the EPUB's cover is used when the
   sources have none, and its subjects give the category.
@@ -1232,9 +1418,10 @@ motion" the panel just opens.
   Netflix, Prime Video, HBO Max, Disney+, Apple TV+, YouTube / Google Play,
   Viaplay, DR TV, TV 2 Play, cinema, TV, disc, other) says where. The
   provenance guard tracks the three new columns.
-- One card per series (D45). The series' status follows its latest season
-  watch: the status rules of §4.3 hold as they are (Watched needs a finished
-  watch, Abandoned an abandoned one).
+- One card per series (D45). The series' status follows its seasons: see the
+  series rule in §4.3 (D93) and `medialib series-status`. `/api/library`
+  items carry `seasonsAired` (an int, or null when no season has an air date)
+  for the Seasons left chip.
 - `catalog.movie` gains `origin_countries`; `catalog.series` gains
   `origin_countries`, `season_count`, `episode_count`, `episode_runtime_min`;
   `catalog.season` gains `episode_count`. All three tables get a `provenance`
@@ -1297,7 +1484,10 @@ the entry (or fill its empty rating and review; a status the owner set
 stays), add each watch unless the same one is there (same item and season,
 ending the same day; an undated one when a watch in that state exists), add
 tags and collections. The ratings and reviews in the file are the owner's
-(source `owner`); watches carry their own source. Nothing is written in a dry
+(source `owner`); watches carry their own source. An undated completed watch
+is set aside when a dated completed watch from another source is imported for
+the same item or season (D95), never an owner row. The report's per-item
+`checks` list names season watches dated before the season aired. Nothing is written in a dry
 run; the report goes to `<out>/import-watch-<time>.json`. A second run
 changes nothing.
 
@@ -1494,7 +1684,9 @@ deleted from the note. Unclear lines are tried against the library every run
 and against the sources again after 24 h; rows of lines no longer in a note go.
 Runs are `ingest.run` rows (tool `joplin_lists`) with a summary (added with their
 items, taken, unclear, errors); a failure of the client is recorded as a failed
-run with what it said. The Sync page's **Joplin lists** shows them; the health
+run with what it said. A line written twice in a note (equal once trimmed) is
+never deleted (D95): the Sync page asks the owner to make the lines differ.
+The Sync page's **Joplin lists** shows them; the health
 check wants the last run ok and under 3 hours old once the lists run.
 
 **The client** (`deploy/joplin`: Joplin CLI 3.7.1, every dependency locked;
