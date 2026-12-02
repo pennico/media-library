@@ -786,6 +786,20 @@ def attach_file(conn, login, pid, tmp_path, sha, media_dir):
         conn.execute("INSERT INTO catalog.edition_file (edition_id, format, storage, rel_path, size_bytes, sha256, kosync_md5, added_at)"
                      " VALUES (%s, 'epub', 'store', %s, %s, %s, %s, now())",
                      (ids["edition_id"], rel, os.path.getsize(dest), sha, md5))
+        retire_cwa_files(conn, ids["edition_id"])
+
+
+def retire_cwa_files(conn, edition_id):
+    """Once a stored copy serves the book, its imported CWA file rows (nothing serves them: CWA is gone) are
+    set aside; the CWA copy's KOReader document id stays as an alias, so a reading app's position on that copy
+    still finds the book. Inside the caller's write transaction; -> how many."""
+    rows = conn.execute("UPDATE catalog.edition_file SET deleted_at = now() WHERE edition_id = %s AND storage = 'cwa'"
+                        " AND deleted_at IS NULL RETURNING id, kosync_md5", (edition_id,)).fetchall()
+    for r in rows:
+        if r["kosync_md5"]:
+            conn.execute("INSERT INTO catalog.document_alias (document, edition_id, edition_file_id, source)"
+                         " VALUES (%s, %s, %s, 'cwa') ON CONFLICT (document) DO NOTHING", (r["kosync_md5"], edition_id, r["id"]))
+    return len(rows)
 
 
 # ------------------------------------------------------------------- trash

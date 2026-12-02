@@ -60,7 +60,7 @@ def main(argv=None):
     jl.add_argument("--apply", action="store_true", help="add what the lines name (default: show what it would do)")
     jl.add_argument("--offline", action="store_true", help="the library only: no TMDB / Apple Books / Open Library")
     f = sub.add_parser("adopt-files", help="copy the imported CWA ebook files into the store (dry run unless --apply)")
-    f.add_argument("snapshot")
+    f.add_argument("snapshot", nargs="?", help="the snapshot (not needed to set aside CWA rows your uploads replaced)")
     f.add_argument("--apply", action="store_true")
     c = sub.add_parser("categorize", help="move every book onto the category tree (dry run unless --apply)")
     c.add_argument("--apply", action="store_true")
