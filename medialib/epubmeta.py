@@ -15,7 +15,6 @@ import html
 import json
 import posixpath
 import re
-import struct
 import urllib.parse
 import xml.etree.ElementTree as ET
 import zipfile
@@ -52,32 +51,27 @@ class EpubError(ValueError):
 
 
 def _directory(fh):
-    """(entries, central directory bytes) as the zip's end records say, read the way zipfile reads them (the
-    zip64 record right before its locator wins); None when there is no end record (zipfile then refuses it)."""
-    fh.seek(0, 2)
-    end = fh.tell()
-    fh.seek(max(0, end - (22 + 65535)))
-    tail = fh.read()
-    at = tail.rfind(b"PK\x05\x06")
-    if at < 0 or len(tail) - at < 22:
-        return None
-    entries, size = struct.unpack("<HI", tail[at + 10:at + 16])
-    if at >= 76 and tail[at - 20:at - 16] == b"PK\x06\x07" and tail[at - 76:at - 72] == b"PK\x06\x06":
-        entries, size = struct.unpack("<QQ", tail[at - 76 + 32:at - 76 + 48])
-    return entries, size
+    """(entries, central directory bytes) exactly as zipfile will read them: its own end-record reader, which takes
+    the record zipfile takes and the zip64 values when there are any. Raises zipfile.BadZipFile when there is no end
+    record (zipfile would refuse the file too)."""
+    endrec = zipfile._EndRecData(fh)
+    if endrec is None:
+        raise zipfile.BadZipFile("File is not a zip file")
+    return endrec[zipfile._ECD_ENTRIES_TOTAL], endrec[zipfile._ECD_SIZE]
 
 
 def open_zip(path):
     """zipfile.ZipFile of an untrusted EPUB (path or file object). Refuses, with EpubError, a zip whose directory
-    is too large before zipfile reads it (one object per entry: a million tiny entries take hundreds of MB), and
-    one whose entries say they unpack to far more than any book."""
+    is too large before zipfile reads it (one object per entry: a million tiny entries take hundreds of MB; zipfile
+    walks the directory by its size, whatever the entry count says), and one whose entries say they unpack to far
+    more than any book. Raises zipfile.BadZipFile for a file that is not a zip."""
     if hasattr(path, "seek"):
-        found = _directory(path)
+        entries, size = _directory(path)
         path.seek(0)
     else:
         with open(path, "rb") as fh:
-            found = _directory(fh)
-    if found and (found[0] > MAX_ENTRIES or found[1] > MAX_DIRECTORY):
+            entries, size = _directory(fh)
+    if entries > MAX_ENTRIES or size > MAX_DIRECTORY:
         raise EpubError("not an EPUB this library takes: more than {} entries".format(MAX_ENTRIES))
     z = zipfile.ZipFile(path)
     infos = z.infolist()

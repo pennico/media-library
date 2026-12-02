@@ -225,6 +225,70 @@ def test_too_many_entries_are_refused_before_the_zip_is_read(tmp_path, monkeypat
         epubmeta.read(path)
 
 
+def count_zipfiles(monkeypatch):
+    """The list of every zipfile.ZipFile made from now on (the tests' own zips are built before)."""
+    opened = []
+    real = zipfile.ZipFile.__init__
+    monkeypatch.setattr(zipfile.ZipFile, "__init__", lambda self, *a, **k: (opened.append(a), real(self, *a, **k))[1])
+    return opened
+
+
+def test_a_fake_end_record_signature_does_not_skip_the_directory_check(tmp_path, monkeypatch):
+    # the end record's own entry counts spell 'PK\x05\x06': a search for the last signature finds that copy,
+    # while zipfile reads the record at the end and walks the whole directory by its size
+    data = bytearray(open(many_entries(tmp_path, 60), "rb").read())
+    at = len(data) - 22
+    assert data[at:at + 4] == b"PK\x05\x06"
+    data[at + 8:at + 12] = b"PK\x05\x06"
+    path = tmp_path / "fake-signature.epub"
+    path.write_bytes(bytes(data))
+    opened = count_zipfiles(monkeypatch)
+    monkeypatch.setattr(epubmeta, "MAX_DIRECTORY", 1000)         # the counts are made up: the size is what counts
+    with pytest.raises(epubmeta.EpubError, match="entries"):
+        epubmeta.read(str(path))
+    with pytest.raises(writes.BadRequest, match="entries"):
+        writes.check_epub(str(path))
+    with open(path, "rb") as fh, pytest.raises(epubmeta.EpubError, match="entries"):
+        epubmeta.open_zip(fh)
+    assert opened == []                                       # refused from the end record alone
+
+
+def test_zip64_counts_out_of_a_long_comments_reach_are_checked(tmp_path, monkeypatch):
+    # a zip64 end record with the real count and size, a 32-bit one that says 1 entry in 100 bytes, and a comment
+    # long enough that the zip64 record is out of a 64 KB window at the end; zipfile reads the zip64 values
+    data = open(many_entries(tmp_path, 60), "rb").read()
+    at = len(data) - 22
+    _, _, _, _, entries, size, offset, _ = struct.unpack("<4s4H2LH", data[at:])
+    zip64 = struct.pack("<4sQ2H2L4Q", b"PK\x06\x06", 44, 45, 45, 0, 0, entries, entries, size, offset)
+    locator = struct.pack("<4sLQL", b"PK\x06\x07", 0, at, 1)
+    comment = b"c" * 65_500
+    end = struct.pack("<4s4H2LH", b"PK\x05\x06", 0, 0, 1, 1, 100, offset, len(comment)) + comment
+    path = tmp_path / "zip64.epub"
+    path.write_bytes(data[:at] + zip64 + locator + end)
+    with epubmeta.open_zip(str(path)) as z:                   # a zip zipfile reads, by its zip64 record
+        assert len(z.infolist()) == entries == 62
+    opened = count_zipfiles(monkeypatch)
+    monkeypatch.setattr(epubmeta, "MAX_ENTRIES", 50)
+    with pytest.raises(epubmeta.EpubError, match="entries"):
+        epubmeta.read(str(path))
+    monkeypatch.setattr(epubmeta, "MAX_ENTRIES", 20_000)
+    monkeypatch.setattr(epubmeta, "MAX_DIRECTORY", 1000)
+    with pytest.raises(writes.BadRequest, match="entries"):
+        writes.check_epub(str(path))
+    assert opened == []
+
+
+def test_a_file_without_an_end_record_is_refused_before_zipfile(tmp_path, monkeypatch):
+    path = tmp_path / "not-a-zip.epub"
+    path.write_bytes(b"PK\x03\x04" + bytes(5000))
+    opened = count_zipfiles(monkeypatch)
+    with pytest.raises(epubmeta.EpubError, match="not a zip"):
+        epubmeta.read(str(path))
+    with pytest.raises(writes.BadRequest, match="not a zip"):
+        writes.check_epub(str(path))
+    assert opened == []
+
+
 def test_an_epub_that_says_it_unpacks_to_too_much_is_refused(tmp_path, monkeypatch):
     path = tmp_path / "big.epub"
     path.write_bytes(make_epub("Unpacked size test"))
