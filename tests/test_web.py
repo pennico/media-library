@@ -76,9 +76,19 @@ def test_reads_are_open(site):
     assert c.call("GET", "api/items/" + str(uuid.uuid4()))[0] == 404
 
 
-def test_stats_use_the_readonly_role(site):
+def test_stats_use_the_readonly_role(site, monkeypatch):
+    # the connection each statistics query gets must be the read-only role's (least privilege, DESIGN.md §5.2)
+    roles = []
+    for name in ("stats", "library_stats"):
+        real = getattr(server.queries, name)
+        def spy(conn, *a, _real=real):
+            roles.append(conn.execute("SELECT current_user AS u").fetchone()["u"])
+            return _real(conn, *a)
+        monkeypatch.setattr(server.queries, name, spy)
     s, st = Client(site).call("GET", "api/stats")
     assert s == 200 and "tiles" in st and "byYear" in st
+    assert Client(site).call("GET", "api/stats?view=library&scope=read")[0] == 200
+    assert roles == ["ml_readonly", "ml_readonly"]
 
 
 def test_health(site):
