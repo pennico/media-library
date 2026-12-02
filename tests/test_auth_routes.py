@@ -1,0 +1,177 @@
+"""The console's own login rules over HTTP: book files and the reader page need the owner's Tailscale login, Lock
+ends the whole unlock (renewed copies too, across a restart), the unlock / renew / lock / session routes, the
+password lockout's message, the console CSP's script hashes, and the reading-app lockout (including the one
+unauthenticated POST, /kosync/users/create). The server runs for real on a free local port, like test_web.py."""
+import base64
+import dataclasses
+import hashlib
+import http.client
+import json
+import os
+import socket
+import threading
+import uuid
+import zipfile
+from html.parser import HTMLParser
+
+import pytest
+
+from conftest import add_entry, new_book, tx
+from medialib import db, files
+from medialib.web import auth as auth_mod
+from medialib.web import reader as reader_mod
+from medialib.web import server, writes
+
+OWNER = "owner@example.test"
+PASSWORD = "correct horse battery staple"
+USER = "reader"
+READER_PW = "wxyz-abcd-efgh-ijkl-mnop"
+KEY = hashlib.md5(READER_PW.encode()).hexdigest()
+
+
+@pytest.fixture(scope="module")
+def site(cfg, tmp_path_factory):
+    tmp = tmp_path_factory.mktemp("authroutes")
+    (tmp / "password").write_text(auth_mod.hash_password(PASSWORD) + "\n")
+    (tmp / "reader.pw").write_text(READER_PW + "\n")
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    origin = "http://127.0.0.1:{}".format(port)
+    cfg = dataclasses.replace(cfg, media_dir=str(tmp / "media"))
+    app = server.App(cfg, owner_login=OWNER, origin=origin, password_file=str(tmp / "password"),
+                     passkeys_file=str(tmp / "passkeys.json"), state_dir=str(tmp / "state"), cookie_secure=False,
+                     reader_user=USER, reader_password_file=str(tmp / "reader.pw"))
+    httpd = server.Server(("127.0.0.1", port), server.make_handler(app))
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    with db.connect(cfg) as conn:
+        with tx(conn, source="yamtrack", client="test"):
+            item, ed = new_book(conn, "Gatetest " + uuid.uuid4().hex[:6])
+            add_entry(conn, item, "planned")
+        pid = str(conn.execute("SELECT public_id FROM catalog.media_item WHERE id = %s", (item,)).fetchone()["public_id"])
+        epub = tmp / "book.epub"
+        with zipfile.ZipFile(epub, "w") as z:
+            z.writestr(zipfile.ZipInfo("mimetype"), "application/epub+zip")
+            z.writestr("META-INF/container.xml", "<container/>")
+            z.writestr("OEBPS/text.html", "<p>made-up text</p>")
+        writes.attach_file(conn, OWNER, pid, str(epub), files.sha256_file(epub), cfg.media_dir)
+        fid = str(conn.execute("SELECT public_id FROM catalog.edition_file WHERE edition_id = %s", (ed,))
+                  .fetchone()["public_id"])
+    yield {"port": port, "origin": origin, "app": app, "item": pid, "file": fid, "tmp": tmp}
+    httpd.shutdown()
+    app.close()
+
+
+@pytest.fixture
+def fresh(site):
+    """A console with no failed tries and no unlocks yet (the module's server, new Auth and Reader objects)."""
+    app, tmp = site["app"], site["tmp"]
+    app.auth = auth_mod.Auth(OWNER, site["origin"], str(tmp / "password"), str(tmp / "passkeys.json"),
+                             str(tmp / "state"))
+    app.reader = reader_mod.Reader(USER, str(tmp / "reader.pw"))
+    yield site
+    app.auth = auth_mod.Auth(OWNER, site["origin"], str(tmp / "password"), str(tmp / "passkeys.json"),
+                             str(tmp / "state"))
+    app.reader = reader_mod.Reader(USER, str(tmp / "reader.pw"))
+
+
+def call(site, method, path, body=None, login=OWNER, cookie=None, raw=None, console=True, **headers):
+    """One request on its own connection: (status, JSON or bytes, response headers)."""
+    h = {"Content-Type": "application/json"}
+    if login:
+        h["Tailscale-User-Login"] = login
+    if console:
+        h.update({"X-Console-Action": "1", "Origin": site["origin"]})
+    if cookie:
+        h["Cookie"] = "console_unlock=" + cookie
+    h.update({k.replace("_", "-"): v for k, v in headers.items()})
+    h = {k: v for k, v in h.items() if v is not None}
+    data = raw if raw is not None else (json.dumps(body or {}).encode() if method in ("POST", "PATCH", "PUT") else None)
+    c = http.client.HTTPConnection("127.0.0.1", site["port"], timeout=20)
+    try:
+        c.request(method, "/" + path, body=data, headers=h)
+        r = c.getresponse()
+        payload = r.read()
+        try:
+            payload = json.loads(payload) if r.getheader("Content-Type", "").startswith("application/json") else payload
+        except ValueError:
+            pass
+        return r.status, payload, r.headers
+    finally:
+        c.close()
+
+
+def set_cookie(headers):
+    """The unlock value a response sets ('' when it clears it, None when it sends none)."""
+    v = headers.get("Set-Cookie")
+    return None if v is None else v.split(";")[0].split("=", 1)[1]
+
+
+def unlock(site):
+    s, r, h = call(site, "POST", "api/unlock", {"password": PASSWORD})
+    assert s == 200, r
+    return set_cookie(h), r["expiresAt"]
+
+
+def later(monkeypatch, seconds):
+    real = auth_mod.time.time
+    monkeypatch.setattr(auth_mod.time, "time", lambda: real() + seconds)
+
+
+# ------------------------------------------------------- unlock, renew, lock, session
+
+def test_session_route(fresh):
+    site = fresh
+    s, r, h = call(site, "GET", "api/session")
+    assert s == 200 and r["owner"] is True and r["login"] == OWNER and r["unlockedUntil"] is None
+    assert r["password"] is True and r["passkeys"] == {"available": False, "count": 0}
+    assert call(site, "GET", "api/session", login="someone@else.test")[1]["owner"] is False
+    token, until = unlock(site)
+    s, r, h = call(site, "GET", "api/session", cookie=token)
+    assert r["unlockedUntil"] == until and "Set-Cookie" not in h
+    assert call(site, "GET", "api/session", cookie=token, login="someone@else.test")[1]["unlockedUntil"] is None
+    assert call(site, "GET", "api/session", cookie=token[:-2] + "xx")[1]["unlockedUntil"] is None
+
+
+def test_renew_route(fresh, monkeypatch):
+    site = fresh
+    assert call(site, "POST", "api/unlock/renew")[0] == 401
+    assert call(site, "POST", "api/unlock/renew", cookie="v1.1.2.abc.def")[0] == 401
+    token, until = unlock(site)
+    s, r, h = call(site, "POST", "api/unlock/renew", cookie=token)
+    assert s == 200 and r["expiresAt"] == until and set_cookie(h) is None           # at most once a minute
+    later(monkeypatch, 120)
+    s, r, h = call(site, "POST", "api/unlock/renew", cookie=token)
+    fresh_token = set_cookie(h)
+    assert s == 200 and r["expiresAt"] > until and fresh_token and fresh_token != token
+    assert call(site, "GET", "api/session", cookie=fresh_token)[1]["unlockedUntil"] == r["expiresAt"]
+
+
+def test_lock_route_clears_the_cookie(fresh):
+    site = fresh
+    s, r, h = call(site, "POST", "api/lock")
+    assert s == 200 and set_cookie(h) == "" and "Max-Age=0" in h["Set-Cookie"]
+    token, _ = unlock(site)
+    assert call(site, "PATCH", "api/items/" + site["item"], {"entry": {"rating": 5}}, cookie=token)[0] == 200
+    assert call(site, "POST", "api/lock", cookie=token)[0] == 200
+    assert call(site, "PATCH", "api/items/" + site["item"], {"entry": {"rating": 6}}, cookie=token)[0] == 401
+
+
+def test_lock_ends_every_copy_of_the_unlock_and_survives_a_restart(fresh, monkeypatch):
+    site = fresh
+    old, _ = unlock(site)
+    later(monkeypatch, 120)
+    s, _, h = call(site, "POST", "api/unlock/renew", cookie=old)
+    new = set_cookie(h)
+    assert s == 200 and new and new != old
+    other = unlock(site)[0]                                     # another device's unlock is not this one
+    assert call(site, "POST", "api/lock", cookie=new)[0] == 200
+    for value in (old, new):
+        assert call(site, "GET", "api/session", cookie=value)[1]["unlockedUntil"] is None
+        assert call(site, "POST", "api/unlock/renew", cookie=value)[0] == 401
+        assert call(site, "PATCH", "api/items/" + site["item"], {"entry": {"rating": 7}}, cookie=value)[0] == 401
+    assert call(site, "GET", "api/session", cookie=other)[1]["unlockedUntil"] is not None
+    tmp = site["tmp"]
+    again = auth_mod.Auth(OWNER, site["origin"], str(tmp / "password"), None, str(tmp / "state"))   # a restart
+    assert again.session_until(old) is None and again.session_until(new) is None
+    assert again.session_until(other) is not None
