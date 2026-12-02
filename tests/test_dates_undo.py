@@ -150,6 +150,24 @@ def test_a_date_read_wins_over_to_read_and_reading(c, app):
     assert d["status"] == "completed" and finished(d) == ["2021-06-07"]
 
 
+def test_a_date_read_on_one_to_read_again_is_a_new_reading(c, app):
+    """Read once, then To read again: a date read is of a new reading on that date (the earlier one stays), Read
+    with or without the status sent, and no reading dated today."""
+    again = [book(app) for _ in range(3)]
+    for pid in again:
+        assert c.call("POST", "api/items/" + pid + "/status", {"status": "completed", "date": "2020-01-02"})[0] == 200
+        assert c.call("POST", "api/items/" + pid + "/status", {"status": "planned"})[0] == 200
+    s, r = c.call("POST", "api/items/batch", {"rows": [{"id": again[0], "ended": "2023-04-05", "status": "completed"},
+                                                         {"id": again[1], "ended": "2023-04-05"}]})
+    assert s == 200 and r["done"] == 2, r["errors"]
+    s, r = c.call("POST", "api/bulk", {"items": [again[2]], "action": "edit", "fields": {"ended": "2023-04-05"}})
+    assert s == 200 and r["done"] == 1, r
+    for pid in again:
+        d = detail(c, pid)
+        assert d["status"] == "completed" and finished(d) == ["2020-01-02", "2023-04-05"], d["readings"]
+        assert len(d["readings"]) == 2
+
+
 # ------------------------------------------------------------------ episodes
 
 def test_no_more_episodes_than_the_season_has(c, app):

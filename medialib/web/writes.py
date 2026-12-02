@@ -1317,8 +1317,8 @@ def set_ended(conn, login, pid, value):
 
 def date_read(conn, login, pid, ended, status):
     """A read / watched date given with a status, or alone (D93, "date read wins"): a date makes it Read (Watched),
-    whatever To read or Reading said, with one finished reading on that date: an open one finishes on it, else the last
-    finished one moves to it, else one is added. An open reading that started after the date goes on (the date is of
+    whatever To read or Reading said, with one finished reading on that date: an open one finishes on it; on one To read
+    (again) one is added, any earlier finished one staying; else the last finished one moves to it. An open reading that started after the date goes on (the date is of
     an earlier reading; Read, when given, then finishes it today, as before). Abandoned stays, given or already so,
     with the date on a finished reading beside it. -> the status still to set (after the platform), or None."""
     if status and status not in STATUSES:
@@ -1330,6 +1330,10 @@ def date_read(conn, login, pid, ended, status):
                               " ('in_progress', 'paused') AND deleted_at IS NULL", (ids_for(conn, pid)["id"],)).fetchone()
         if open_r and (open_r["started_on"] is None or open_r["started_on"] <= period_end(*partial_date(ended, "finished"))):
             set_status(conn, login, pid, {"status": "completed", "date": ended})
+            return None
+        if conn.execute("SELECT status FROM library.entry WHERE item_id = %s",
+                        (ids_for(conn, pid)["id"],)).fetchone()["status"] == "planned":
+            add_reading(conn, login, pid, {"state": "completed", "ended": ended})   # to read (again): a reading of its own
             return None
     set_ended(conn, login, pid, ended)
     return None if status in ("planned", "in_progress", "paused") else status
