@@ -878,7 +878,26 @@ def purge_trash(conn, media_dir, days=TRASH_DAYS, apply=False, log=print):
                                                             r["deleted_at"]))
     if not rows:
         log("nothing in the trash older than {} days".format(days))
+    purge_leftovers(conn, days, apply, log)
     return len(rows)
+
+
+def purge_leftovers(conn, days, apply, log):
+    """What deletions leave behind, after the same `days` (D36): the places on collections deleted that long ago,
+    and people no book, film or series has credited for that long (catalog.purge_people, definer rights)."""
+    places = conn.execute("""SELECT count(*) AS n FROM library.shelf_item si JOIN library.shelf s ON s.id = si.shelf_id
+                              WHERE s.deleted_at < now() - make_interval(days => %s)""", (days,)).fetchone()["n"]
+    people = conn.execute("SELECT count(*) AS n FROM catalog.uncredited_people(%s)", (days,)).fetchone()["n"]
+    if apply and (places or people):
+        with db.write_tx(conn, "owner", "trash", reason="deleted for good"):
+            conn.execute("""DELETE FROM library.shelf_item WHERE shelf_id IN
+                              (SELECT id FROM library.shelf WHERE deleted_at < now() - make_interval(days => %s))""", (days,))
+            people = conn.execute("SELECT count(*) AS n FROM catalog.purge_people(%s)", (days,)).fetchone()["n"]
+    if places or people:
+        log("{} {} place{} on deleted collections, {} {} no one credits".format(
+            "deleted" if apply else "would delete", places, "" if places == 1 else "s",
+            people, "person" if people == 1 else "people"))
+    return places, people
 
 
 # --------------------------------------------------------- add from an EPUB
