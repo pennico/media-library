@@ -80,6 +80,25 @@ const SCENES = [{w: 1280, dark: false, touch: false}, {w: 1280, dark: true, touc
     const srv = await p.evaluate(async ids => { const r = await api.library(); return ids.map(id => { const i = r.items.find(x => x.id === id); return [i.status, lastRead(i)]; }); }, [ep, eq, e3]);
     ok(JSON.stringify(srv) === JSON.stringify([['completed', '2023'], ['completed', '2023'], ['planned', '']]), at('saved as shown: both dated rows Read 2023, the third To read: ' + JSON.stringify(srv)));
 
+    // ---- a row being read (an open reading, one with a finished reading before it): a typed Date read closes that
+    // reading on the typed date, no second reading dated today
+    const opened = (title, reads) => p.evaluate(async x => {
+      const id = (await api.addManual({title: x.title, authors: 'Nora Madeup', status: 'planned'})).id;
+      for (const ended of x.reads) await api.addReading(id, {state: 'completed', ended});
+      await api.addReading(id, {state: 'in_progress', started: '2020-01'});
+      return id; }, {title, reads});
+    const [on1, on2] = [await opened(`${W} Open First`, []), await opened(`${W} Open Again`, ['2019-03-01'])];
+    await p.evaluate(async () => { LIB = await api.library(); }); await show(`${W} Open`);
+    await p.evaluate(() => document.getElementById('tbl-edit').click()); await p.waitForSelector('tr.editing');
+    for (const id of [on1, on2]) await row(id).locator('[data-f=ended]').fill('2021-06-10');
+    ok((await cellOf(on1, 'status')).v === 'completed' && (await cellOf(on2, 'status')).v === 'completed', at('Reading + a typed Date read: the rows show Read'));
+    await p.evaluate(() => document.getElementById('tbl-save').click());
+    await p.waitForFunction(() => !document.querySelector('tr.editing'), null, {timeout: 20000}).catch(() => {});
+    const open = await p.evaluate(async ids => Promise.all(ids.map(async id => { const d = await api.detail(id), i = LIB.items.find(x => x.id === id);
+      return [d.status, lastRead(i), d.readings.map(r => r.state + ':' + (r.ended || '')).sort().join(' ')]; })), [on1, on2]);
+    ok(JSON.stringify(open) === JSON.stringify([['completed', '2021-06-10', 'completed:2021-06-10'], ['completed', '2021-06-10', 'completed:2019-03-01 completed:2021-06-10']]),
+      at('Reading rows saved as shown: the open reading finished on the typed date, no reading dated today: ' + JSON.stringify(open)));
+
     // ---- the reading form and Edit all refuse a date after today
     await p.evaluate(id => openDetail(id), e3); await p.waitForFunction(id => st.detail?.id === id && document.getElementById('rd-add'), e3);
     await p.evaluate(() => document.getElementById('rd-add').click()); await p.waitForSelector('#rform');

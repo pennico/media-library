@@ -2015,9 +2015,24 @@ async function saveTable() {
   const failed = [], badIds = [];
   const hidden = Object.keys(st.drafts || {}).filter(id => !document.getElementById("r-" + id)).length;
   const inner = async () => {
+    // a row being read (Reading, Paused) that gets a date read: its open reading finishes on that date, as the panel's
+    // status does (D91); in the batch, the date would add a second finished reading and Read close the open one today
+    const rows = [], closed = [];
+    for (const [i, c0] of work) {
+      let c = c0;
+      if (c.ended && c.status === "completed" && ["in_progress", "paused"].includes(i.status)) {
+        try { await api.status(i.id, "completed", c.ended); closed.push(i.id); }
+        catch (e) { if (!canEdit()) throw e; failed.push(i.title + ": " + e.message); badIds.push([i.id, e.message]); continue; }
+        if (!c.body && c.platform === undefined) continue;
+        c = {...c, ended: null, status: null};
+      }
+      rows.push({id: i.id, patch: c.body || undefined, ended: c.ended || undefined, platform: c.platform, status: c.status || undefined});
+    }
     // one request for all the rows; each row is saved (or refused) on its own, and the answer carries the rows as saved
-    const r = await api.batchEdit(work.map(([i, c]) => ({id: i.id, patch: c.body || undefined, ended: c.ended || undefined, platform: c.platform, status: c.status || undefined})));
+    const r = rows.length ? await api.batchEdit(rows) : {items: [], errors: []};
     mergeRows(r);
+    const only = closed.filter(id => !rows.some(x => x.id === id));
+    if (only.length) mergeRows(await api.rows(only));
     for (const e of r.errors) { failed.push(e.title + ": " + e.error); badIds.push([e.id, e.error]); }
     if (st.selected) st.detail = await api.detail(st.selected).catch(() => null);
     if (!failed.length && !hidden) { st.tableEdit = false; st.rowCats = {}; st.drafts = {}; }
@@ -4602,11 +4617,11 @@ function makePreviewApi(P) {
         d.otherTitles = Object.values(o); d.titles = Object.fromEntries(d.otherTitles.map(t => [t.lang, t.title])); const li = S.library.items.find(x => x.id === id); if (li) li.titles = d.titles; }
       return done(d, "your entry", ch);
     },
-    async status(id, status) {
-      const d = S.details[id], open = d.readings.find(r => ["in_progress", "paused"].includes(r.state));
+    async status(id, status, date) {
+      const d = S.details[id], open = d.readings.find(r => ["in_progress", "paused"].includes(r.state)), [w, wp] = date ? parseDate(date, "date") : [today(), "day"];
       if (status === d.status) return clone(d);
       if (["in_progress", "paused"].includes(status)) { if (open) open.state = status; else d.readings.unshift({id: newId(), state: status, started: today(), startedPrecision: "day", source: "owner"}); }
-      else if (["completed", "dropped"].includes(status)) { if (open) Object.assign(open, {state: status, ended: today(), endedPrecision: "day"}); else d.readings.unshift({id: newId(), state: status, ended: today(), endedPrecision: "day", source: "owner"}); }
+      else if (["completed", "dropped"].includes(status)) { if (open) Object.assign(open, {state: status, ended: w, endedPrecision: wp}); else d.readings.unshift({id: newId(), state: status, ended: w, endedPrecision: wp, source: "owner"}); }
       else if (open) d.readings = d.readings.filter(r => r !== open);
       const old = d.status; d.status = status; stamp(d, "entry", ["status"]);
       return done(d, "your entry", {status: [old, status]});
