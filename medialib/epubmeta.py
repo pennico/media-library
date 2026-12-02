@@ -5,15 +5,17 @@ book from a file, or finding the book a file belongs to.
 Safe on untrusted files: everything stays in memory (zipfile +
 ElementTree, which never fetches external entities; an OPF that declares
 entities is not given to the XML parser at all), the OPF is capped at 2 MB
-and the cover at 15 MB. Broken XML gets a repair pass and then a loose,
-regex-based pass, so a damaged EPUB still yields what it can; only a file
-that is not an EPUB at all raises EpubError.
+and the cover at 15 MB, and a zip of too many entries is refused before
+zipfile reads its directory (open_zip). Broken XML gets a repair pass and
+then a loose, regex-based pass, so a damaged EPUB still yields what it can;
+only a file that is not an EPUB at all raises EpubError.
 """
 import datetime
 import html
 import json
 import posixpath
 import re
+import struct
 import urllib.parse
 import xml.etree.ElementTree as ET
 import zipfile
@@ -23,6 +25,9 @@ from .fill.providers import language3
 
 MAX_OPF = 2 * 1024 * 1024
 MAX_COVER = 15 * 1024 * 1024
+MAX_ENTRIES = 20_000                    # zipfile keeps an object per entry; books have a few hundred
+MAX_DIRECTORY = 4 * 1024 * 1024         # the central directory's bytes: what zipfile reads and parses
+MAX_UNPACKED = 2 * 1024 * 1024 * 1024   # declared size of all entries, unpacked: far beyond any book of 500 MB
 DC = "{http://purl.org/dc/elements/"                # 1.1 (and the old 1.0)
 UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 NO_NAMES = {"unknown", "ukendt", "sconosciuto", "inconnu", "unbekannt", "desconocido"}
@@ -46,11 +51,48 @@ class EpubError(ValueError):
     pass
 
 
+def _directory(fh):
+    """(entries, central directory bytes) as the zip's end records say, read the way zipfile reads them (the
+    zip64 record right before its locator wins); None when there is no end record (zipfile then refuses it)."""
+    fh.seek(0, 2)
+    end = fh.tell()
+    fh.seek(max(0, end - (22 + 65535)))
+    tail = fh.read()
+    at = tail.rfind(b"PK\x05\x06")
+    if at < 0 or len(tail) - at < 22:
+        return None
+    entries, size = struct.unpack("<HI", tail[at + 10:at + 16])
+    if at >= 76 and tail[at - 20:at - 16] == b"PK\x06\x07" and tail[at - 76:at - 72] == b"PK\x06\x06":
+        entries, size = struct.unpack("<QQ", tail[at - 76 + 32:at - 76 + 48])
+    return entries, size
+
+
+def open_zip(path):
+    """zipfile.ZipFile of an untrusted EPUB (path or file object). Refuses, with EpubError, a zip whose directory
+    is too large before zipfile reads it (one object per entry: a million tiny entries take hundreds of MB), and
+    one whose entries say they unpack to far more than any book."""
+    if hasattr(path, "seek"):
+        found = _directory(path)
+        path.seek(0)
+    else:
+        with open(path, "rb") as fh:
+            found = _directory(fh)
+    if found and (found[0] > MAX_ENTRIES or found[1] > MAX_DIRECTORY):
+        raise EpubError("not an EPUB this library takes: more than {} entries".format(MAX_ENTRIES))
+    z = zipfile.ZipFile(path)
+    infos = z.infolist()
+    if len(infos) > MAX_ENTRIES or sum(i.file_size for i in infos) > MAX_UNPACKED:
+        z.close()
+        raise EpubError("not an EPUB this library takes: more than {} entries or {} GB unpacked".format(
+            MAX_ENTRIES, MAX_UNPACKED >> 30))
+    return z
+
+
 def read(path):
     """An EPUB (path or file object) -> dict of what its OPF says; None or []
     for what it does not say. Raises EpubError when it is not an EPUB."""
     try:
-        with zipfile.ZipFile(path) as z:
+        with open_zip(path) as z:
             names = z.namelist()
             opf = _rootfile(z, names)
             if not opf:
