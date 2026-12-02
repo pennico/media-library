@@ -1180,13 +1180,14 @@ def keep_audit_head(app, conn, kept, chain_ok):
     return ok, detail
 
 
-REVISION_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "REVISION")
+# The app's top folder (/app in the image, the archive root of a deploy), beside medialib/ and web/.
+REVISION_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "REVISION")
 
 
 def read_revision(env=None, path=REVISION_FILE):
     """The revision this code is, for /healthz and /api/health: MEDIALIB_REVISION, else the first line of
-    medialib/REVISION (the deploy writes it next to the code it builds), else "unknown". At most 100 printable
-    characters."""
+    REVISION in the app's top folder (the deploy writes it at the root of the archive it builds), else "unknown".
+    At most 100 printable characters."""
     env = os.environ if env is None else env
     value = env.get("MEDIALIB_REVISION", "").strip()
     if not value:

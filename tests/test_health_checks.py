@@ -221,3 +221,10 @@ def test_audit_head_compare_and_file(tmp_path):
         with open(p, "w") as fh:
             fh.write(junk)
         assert audit_head.load(p) is None
+
+
+def test_revision_file_sits_at_the_app_root():
+    # the deploy writes REVISION at the root of the archive it builds, beside medialib/ and web/
+    root = os.path.dirname(os.path.dirname(os.path.abspath(server.__file__)))
+    assert os.path.dirname(server.REVISION_FILE) == os.path.dirname(root)
+    assert os.path.isdir(os.path.join(os.path.dirname(server.REVISION_FILE), "medialib"))
