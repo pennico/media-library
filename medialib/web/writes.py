@@ -962,7 +962,10 @@ def purge_now(conn, login, pid, media_dir):
 
 
 def purge_trash(conn, media_dir, days=TRASH_DAYS, apply=False, log=print):
-    """Everything in the trash for longer than `days` goes for good (cron, daily)."""
+    """Everything in the trash for longer than `days` goes for good (cron, daily); 0 empties the trash. People
+    no one credits wait at least a day whatever `days` says (catalog.purge_people: an Undo may still need them)."""
+    if days < 0:
+        raise ValueError("days cannot be negative")
     rows = conn.execute("SELECT id, title, deleted_at FROM catalog.media_item WHERE deleted_at < now() - make_interval(days => %s)"
                         " AND kind IN ('book', 'movie', 'series') ORDER BY deleted_at", (days,)).fetchall()
     for r in rows:
@@ -972,7 +975,7 @@ def purge_trash(conn, media_dir, days=TRASH_DAYS, apply=False, log=print):
                                                             r["deleted_at"]))
     if not rows:
         log("nothing in the trash older than {} days".format(days))
-    purge_leftovers(conn, days, apply, log)
+    purge_leftovers(conn, max(days, 1), apply, log)
     return len(rows)
 
 

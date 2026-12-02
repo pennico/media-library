@@ -363,6 +363,29 @@ def test_purge_trash_deletes_people_nobody_credits_and_places_on_old_deleted_col
     assert au["source"] == "owner" and au["client"] == "trash"
 
 
+def test_purge_trash_with_no_wait_empties_the_trash_and_keeps_people_a_day(app, tmp_path):
+    old = person(app, uniq("Nobody Credits"), 2)
+    fresh = person(app, uniq("Just Added"), 0)
+    item, _, pid, _, _ = cwa_book(app)
+    writes.trash_item(app, OWNER, pid)
+    writes.purge_trash(app, str(tmp_path), days=0, apply=True, **quiet)
+    assert not app.execute("SELECT 1 AS x FROM catalog.media_item WHERE id = %s", (item,)).fetchone()
+    left = {r["id"] for r in app.execute("SELECT id FROM catalog.person WHERE id = ANY(%s)", ([old, fresh],)).fetchall()}
+    assert left == {fresh}
+
+
+def test_purge_trash_refuses_a_negative_wait_before_deleting_anything(app, tmp_path):
+    from medialib import __main__ as cli
+    item, _, pid, _, _ = cwa_book(app)
+    writes.trash_item(app, OWNER, pid)
+    with pytest.raises(ValueError):
+        writes.purge_trash(app, str(tmp_path), days=-1, apply=True, **quiet)
+    assert app.execute("SELECT 1 AS x FROM catalog.media_item WHERE id = %s", (item,)).fetchone()
+    with pytest.raises(SystemExit) as e:
+        cli.main(["purge-trash", "--days", "-1", "--apply"])
+    assert e.value.code == 2
+
+
 def test_app_role_cannot_delete_people_directly(app):
     import psycopg
     p = person(app, uniq("Kept Person"), 40)
