@@ -3,9 +3,14 @@
 Files live at <media_dir>/covers/<sha[:2]>/<sha>.<ext>; the database stores
 the relative path. Every image is checked with Pillow (a real JPEG/PNG/WebP,
 bounded size), so placeholders (SVG) and error pages never become covers.
+A cover of many pixels from a small file is bounded too: refused above
+MAX_PIXELS or when decoding it would take more memory than DECODE_BYTES, and
+scaled down once, when stored, above STORE_PIXELS, so every stored cover can
+be made into thumbnails within the app's memory.
 Downloads are remembered in <media_dir>/cache/fetch-index.json, so a URL is
 fetched once.
 """
+import contextlib
 import hashlib
 import io
 import json
@@ -20,6 +25,12 @@ from PIL import Image
 
 MAX_BYTES = 15 * 1024 * 1024
 MIME = {"JPEG": ("image/jpeg", "jpg"), "PNG": ("image/png", "png"), "WEBP": ("image/webp", "webp")}
+FORMATS = tuple(MIME)               # Pillow opens nothing else, so no other decoder ever sees the bytes
+MAX_PIXELS = 40_000_000             # refused above
+STORE_PIXELS = 12_000_000           # stored covers are never larger: bigger ones are scaled down once, when stored
+DECODE_BYTES = 128 * 1024 * 1024    # one decode in memory, with its working copy (the app has 256 MB)
+HEAVY_BYTES = 32 * 1024 * 1024      # decodes above this take turns (_HEAVY), so two never add up
+_HEAVY = threading.Lock()
 USER_AGENT = "media-library/0.1 (personal library; covers fetched once)"
 
 
@@ -27,16 +38,29 @@ class CoverError(Exception):
     pass
 
 
+def decode_bytes(im):
+    """Memory that decoding ``im`` in full takes, with its working copy (the RGB conversion of a thumbnail, the
+    alpha premultiply of a reduce). Measured with Pillow 13, per pixel: colour 4 bytes decoded (8 with the copy,
+    10 with alpha), 1/L/P 1 (5), WebP about 16 while libwebp decodes into its own buffer, which is then copied."""
+    per = 20 if im.format == "WEBP" else 5 if im.mode in ("1", "L", "P") else 10 if "A" in im.mode else 8
+    return im.width * im.height * per
+
+
+def _heavy(im):
+    return _HEAVY if decode_bytes(im) > HEAVY_BYTES else contextlib.nullcontext()
+
+
 def inspect(data):
     """Validate image bytes -> {mime, ext, width, height}."""
     if not data or len(data) > MAX_BYTES:
         raise CoverError("empty or larger than {} bytes".format(MAX_BYTES))
     try:
-        with Image.open(io.BytesIO(data)) as im:
-            fmt = im.format
+        with Image.open(io.BytesIO(data), formats=FORMATS) as im:
+            fmt, (width, height) = im.format, im.size
+            _check_pixels(im)
             im.verify()
-        with Image.open(io.BytesIO(data)) as im:
-            width, height = im.size
+    except CoverError:
+        raise
     except Exception as e:  # noqa: BLE001 - Pillow raises many kinds
         raise CoverError("not a readable image: {}".format(e)) from e
     if fmt not in MIME:
@@ -45,6 +69,39 @@ def inspect(data):
         raise CoverError("image too small ({}x{}): a placeholder".format(width, height))
     mime, ext = MIME[fmt]
     return {"mime": mime, "ext": ext, "width": width, "height": height}
+
+
+def _check_pixels(im):
+    """Refuse what could not be decoded safely: above MAX_PIXELS, or a full decode above DECODE_BYTES. A JPEG
+    above STORE_PIXELS is decoded at half size to be scaled down (draft), so that is what it costs."""
+    width, height = im.size
+    if width * height > MAX_PIXELS:
+        raise CoverError("too many pixels ({}x{}, {:.0f} MP; the limit is {} MP)".format(
+            width, height, width * height / 1e6, MAX_PIXELS // 1_000_000))
+    cost = decode_bytes(im)
+    if im.format == "JPEG" and width * height > STORE_PIXELS:
+        cost //= 4
+    if cost > DECODE_BYTES:
+        raise CoverError("too many pixels for a {} ({}x{}): save it as a JPEG or smaller".format(im.format, width, height))
+
+
+def _shrink(data, fmt):
+    """Bytes of a cover above STORE_PIXELS at half its width and height (at most MAX_PIXELS / 4, so under
+    STORE_PIXELS), in the same format, orientation and colour profile kept. Half size is cheap: a JPEG is decoded at
+    half size (draft), anything else is reduced 2x2 without a full-size copy."""
+    with Image.open(io.BytesIO(data), formats=(fmt,)) as im:
+        half = ((im.width + 1) // 2, (im.height + 1) // 2)
+        if fmt == "JPEG":
+            im.draft(None, half)
+        if decode_bytes(im) > DECODE_BYTES:                 # a JPEG the draft could not halve
+            raise CoverError("too many pixels to scale down ({}x{} {})".format(im.width, im.height, fmt))
+        keep = {k: im.info[k] for k in ("exif", "icc_profile") if im.info.get(k)}
+        with _HEAVY:
+            small = im if im.size == half else im.reduce(2) if im.mode in ("RGB", "RGBA", "L", "LA") else \
+                im.resize(half, Image.Resampling.NEAREST)      # palette and 1-bit: averaging indexes would be wrong
+            out = io.BytesIO()
+            small.save(out, fmt, **dict(keep, **({"quality": 90} if fmt in ("JPEG", "WEBP") else {})))
+    return out.getvalue()
 
 
 class CoverStore:
@@ -66,6 +123,12 @@ class CoverStore:
 
     def put(self, data):
         meta = inspect(data)
+        if meta["width"] * meta["height"] > STORE_PIXELS:
+            try:
+                data = _shrink(data, next(f for f, (mime, _) in MIME.items() if mime == meta["mime"]))
+            except Exception as e:  # noqa: BLE001 - Pillow raises many kinds for a damaged picture
+                raise CoverError("not a readable image: {}".format(e)) from e
+            meta = inspect(data)
         sha = hashlib.sha256(data).hexdigest()
         rel = "covers/{}/{}.{}".format(sha[:2], sha, meta["ext"])
         dest = self.path(rel)
@@ -117,13 +180,23 @@ class CoverStore:
 def make_thumb(src, dest, width):
     """A JPEG of the cover at ``src``, ``width`` px wide (or the original's width, if narrower: never enlarged),
     written atomically to ``dest``. Safe to run twice at once for the same file: each writer has its own temporary
-    name, and the last rename wins with the same picture."""
+    name, and the last rename wins with the same picture. Opens only JPEG/PNG/WebP, and raises CoverError before
+    decoding a picture too large to decode safely (one stored before the limits)."""
     os.makedirs(os.path.dirname(dest), exist_ok=True)
-    with Image.open(src) as im:
+    try:
+        im = Image.open(src, formats=FORMATS)
+    except Image.DecompressionBombError as e:
+        raise CoverError("too many pixels: {}".format(e)) from e
+    with im:
         width = min(width, im.width)
         h = max(1, round(im.height * width / im.width))
         im.draft("RGB", (width, h))          # a JPEG is decoded at 1/2..1/8 scale, never below the size wanted
-        im = im.convert("RGB").resize((width, h), Image.Resampling.LANCZOS)
+        if im.width * im.height > MAX_PIXELS or decode_bytes(im) > DECODE_BYTES:
+            raise CoverError("too many pixels to make a thumbnail ({}x{} {})".format(im.width, im.height, im.format))
+        with _heavy(im):
+            if im.mode != "RGB":
+                im = im.convert("RGB")
+            im = im.resize((width, h), Image.Resampling.LANCZOS, reducing_gap=3.0)
         tmp = "{}.{}.tmp".format(dest, threading.get_ident())
         try:
             im.save(tmp, "JPEG", quality=78, optimize=True)     # baseline: decodes faster than progressive

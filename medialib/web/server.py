@@ -34,7 +34,7 @@ from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
 from .. import db, migrate
-from ..covers import CoverStore, make_thumb
+from ..covers import CoverError, CoverStore, make_thumb
 from ..feeds import kosync
 from ..fill import service as fill_service
 from ..fill import tmdb as tmdb_mod
@@ -168,14 +168,16 @@ class App:
             with self.pool.connection() as conn:
                 rows = conn.execute("SELECT DISTINCT sha256, local_path FROM catalog.cover"
                                     " WHERE local_path IS NOT NULL AND deleted_at IS NULL AND is_chosen").fetchall()
+            bad = set()
             for width in widths:
                 for r in rows:
                     dest = os.path.join(self.cfg.media_dir, "thumbs", "{}-{}.jpg".format(r["sha256"], width))
-                    if os.path.exists(dest):
+                    if r["sha256"] in bad or os.path.exists(dest):
                         continue
                     try:
                         make_thumb(os.path.join(self.cfg.media_dir, r["local_path"]), dest, width)
-                    except (OSError, ValueError) as e:          # one unreadable cover: skip it, warm the rest
+                    except (CoverError, OSError, ValueError) as e:   # unreadable or too large: skip it (once), warm the rest
+                        bad.add(r["sha256"])
                         print("warm thumbs: {} ({}): {}".format(r["sha256"][:12], width, e))
         except Exception:     # noqa: BLE001 - a bad image or a closing pool must not matter
             traceback.print_exc()
@@ -463,7 +465,11 @@ def make_handler(app):
                                        " LIMIT 1", (sha,)).fetchone()
                 if not row:
                     return self.error(404, "No such cover.")
-                make_thumb(os.path.join(app.cfg.media_dir, row["local_path"]), dest, width)
+                try:
+                    make_thumb(os.path.join(app.cfg.media_dir, row["local_path"]), dest, width)
+                except (CoverError, OSError, ValueError) as e:     # unreadable or too large: the page shows no cover
+                    print("thumb: {} ({}): {}".format(sha[:12], width, e))
+                    return self.error(404, "That cover can't be shown.")
             return self.file(dest)
 
         def healthz(self):
