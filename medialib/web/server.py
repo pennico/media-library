@@ -566,16 +566,24 @@ def make_handler(app):
             return self.send(200, {"document": doc, "timestamp": ts})
 
         def kosync_create(self):
+            """The one reading-app POST with no login headers. Only a JSON body (KOReader sync sends
+            application/json): a cross-site form cannot send that type without a preflight, which is never
+            answered. Only a try with the configured user name counts towards the reading-app lockout."""
             if not app.auth.is_owner(self.login()):
                 return self.send(403, {"message": "Only the owner's Tailscale login can use this."})
+            ctype = self.headers.get("Content-Type", "").split(";")[0].strip().lower()
+            if ctype != "application/json" and not (ctype.startswith("application/") and ctype.endswith("+json")):
+                return self.send(415, {"message": "Send the body as application/json."})
             try:
                 req = self.body()
             except (ValueError, writes.BadRequest):
                 return self.send(400, {"message": "Bad request"})
-            if app.reader.available() and not app.reader.locked_out() and \
-                    app.reader.check_create(req.get("username"), req.get("password")):
+            if app.reader.locked_out():
+                return self.send(429, {"message": "Too many failed logins. Try again in 10 minutes."})
+            if app.reader.available() and app.reader.check_create(req.get("username"), req.get("password")):
                 return self.send(201, {"username": app.reader.user})
-            app.reader.fail()
+            if app.reader.is_user(req.get("username")):
+                app.reader.fail()
             return self.send(402, {"message": "Registration is closed: use the reading-app login from the console."})
 
         def renew(self):

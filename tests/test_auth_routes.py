@@ -193,3 +193,40 @@ def test_lock_ends_every_copy_of_the_unlock_and_survives_a_restart(fresh, monkey
     again = auth_mod.Auth(OWNER, site["origin"], str(tmp / "password"), None, str(tmp / "state"))   # a restart
     assert again.session_until(old) is None and again.session_until(new) is None
     assert again.session_until(other) is not None
+
+
+# ------------------------------------------------------- reading apps
+
+def kosync(site, path, user=USER, key=KEY, method="GET", body=None, **headers):
+    return call(site, method, path, body, console=False, x_auth_user=user, x_auth_key=key, Origin="tauri://localhost",
+                Accept="application/vnd.koreader.v1+json", **headers)
+
+
+def test_reading_apps_lock_after_twenty_wrong_logins(fresh):
+    site = fresh
+    for _ in range(reader_mod.MAX_FAILS):
+        assert kosync(site, "kosync/users/auth", key="0" * 32)[0] == 401
+    s, r, _ = kosync(site, "kosync/users/auth", key="0" * 32)
+    assert s == 429 and "Too many failed logins" in r["message"]
+    assert kosync(site, "kosync/users/auth")[0] == 429                    # the right login too, until the window ends
+    basic = "Basic " + base64.b64encode("{}:{}".format(USER, READER_PW).encode()).decode()
+    assert call(site, "GET", "opds", console=False, Authorization=basic)[0] == 429
+
+
+def test_register_needs_a_json_body_and_only_the_configured_name_counts(fresh):
+    site = fresh
+    form = {"username": "x", "password": "y"}
+    for ctype in ("text/plain", "application/x-www-form-urlencoded", "multipart/form-data; boundary=x", None):
+        for _ in range(reader_mod.MAX_FAILS + 1):     # what a cross-site form or no-cors fetch can send
+            s, _, _ = call(site, "POST", "kosync/users/create", raw=json.dumps(form).encode(), console=False,
+                           Origin="https://elsewhere.example", Content_Type=ctype)
+            assert s == 415
+    for _ in range(reader_mod.MAX_FAILS + 1):          # another user name: refused, never counted
+        assert call(site, "POST", "kosync/users/create", {"username": "newuser", "password": KEY}, console=False)[0] == 402
+    assert kosync(site, "kosync/users/auth")[0] == 200
+    s, r, _ = call(site, "POST", "kosync/users/create", {"username": USER, "password": KEY}, console=False,
+                   Origin="tauri://localhost", Content_Type="application/json; charset=utf-8")
+    assert s == 201 and r["username"] == USER                               # Readest's first use
+    for _ in range(reader_mod.MAX_FAILS):              # the configured name with a wrong key counts
+        assert call(site, "POST", "kosync/users/create", {"username": USER, "password": "0" * 32}, console=False)[0] == 402
+    assert kosync(site, "kosync/users/auth")[0] == 429
