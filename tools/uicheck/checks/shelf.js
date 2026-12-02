@@ -62,6 +62,20 @@ let fails = 0; const ok = (c, m) => { if (!c) fails++; console.log(c ? 'PASS' : 
   const ids1 = await p.evaluate(at => [...document.querySelectorAll('#grid > .book')].slice(at, at + 4).map(b => b.dataset.id), at);
   const srv = await p.evaluate(async ids => { const r = await (await fetch('api/library')).json(); return r.shelves.find(s => s.id === st.shelf).items.filter(i => ids.includes(i)); }, ids0);
   ok(at >= 0 && ids1[2] === ids0[0] && JSON.stringify(srv) === JSON.stringify(ids1), `drag moves a cover before the one three on (cards ${at + 1}-${at + 4}), saved on the server`);
+  // with a member in the trash between them: the drag lands where the page shows it, and its Undo goes through
+  await p.evaluate(async x => { await api.bulk({items: [x], action: 'trash'}); LIB = await api.library(); renderDatabase(); }, ids1[1]);
+  const live = ids1.filter(i => i !== ids1[1]), card = id => p.locator(`#grid > .book[data-id="${id}"]`).boundingBox();
+  const f = await card(live[0]), g = await card(live[2]);
+  await p.mouse.move(f.x + f.width / 2, f.y + 80); await p.mouse.down(); await p.mouse.move(f.x + 60, f.y + 90, {steps: 4}); await p.mouse.move(g.x + g.width / 2 - 10, g.y + 80, {steps: 8}); await p.mouse.up();
+  await p.waitForFunction(() => lastToast() === 'Moved', null, {timeout: 20000}).catch(() => {}); await p.waitForTimeout(400);
+  const order2 = () => p.evaluate(async ids => (await (await fetch('api/library')).json()).shelves.find(s => s.id === st.shelf).items.filter(i => ids.includes(i)), live);
+  const moved = await order2();
+  await p.locator('#toasts .toast:last-child .tact').click();
+  await p.waitForFunction(() => /^Undone|Changed/.test(lastToast()), null, {timeout: 20000}).catch(() => {});
+  const undone = [await p.evaluate(() => lastToast()), await order2()];
+  ok(JSON.stringify(moved) === JSON.stringify([live[1], live[0], live[2]]) && undone[0] === 'Undone' && JSON.stringify(undone[1]) === JSON.stringify(live),
+    `a drag past a member in the trash lands where shown and its Undo goes through ${JSON.stringify([moved.length, undone[0]])}`);
+  await p.evaluate(async x => { await api.bulk({items: [x], action: 'restore'}); LIB = await api.library(); renderDatabase(); }, ids1[1]);
   // chips and search
   const nRead = await p.evaluate(() => +document.querySelector('#f-completed .n').textContent);
   await p.click('#f-completed'); const nReadCards = await shownCards(p);
