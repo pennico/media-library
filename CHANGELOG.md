@@ -4,6 +4,67 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-02
+
+Update with `deploy/update.sh v1.1.0`; from an older install, docs/INSTALL.md
+(Update) says how to start. Migrations 0018 and 0030-0038; rebuild the joplin
+image if you use the lists. Change the backup cron lines (`>>`, a new hourly
+health line) and set `ALERT_COMMAND` in `.env`.
+
+- **Alerts for the backups and the health checks** (`ops/backup-alert.sh`):
+  the dump, the base backup and the restore test alert when they fail, and
+  an hourly cron line reads `/api/health` and alerts on each failing check
+  by name, or when the console does not answer. At most one alert a day per
+  job or check, and one note when it works again. `ALERT_COMMAND` in `.env`
+  is any command that sends a title and a body; empty, alerts go only to the
+  job's log. Cron logs are appended (`>>`) and rotated above 1 MB (D96).
+- **healthchecks.io-style pings**: with `secrets/healthchecks.env`
+  (`HC_PING_DUMP`, `HC_PING_BASE`, `HC_PING_RESTORE`, `HC_PING_HEALTH`),
+  each job pings start, success or fail, so a job that never runs is
+  noticed too (D96).
+- **The restore test compares and fails loudly**: every way it can stop now
+  writes `ok: false`. It checks the dump's audit chain head (saved beside
+  each dump) in both restored copies, compares the dump's row counts with
+  the PITR copy's, and requires the PITR copy to reach the WAL position
+  taken at its start (D97).
+- **Pre-update dumps**: `backup-dump.sh --pre-update` writes to
+  `backups/pre-update/`, which the 14-day prune never touches (D97).
+- **A failed base backup no longer counts**: only finished
+  `yyyymmdd-HHMMSS` folders count for the health check, the retention and
+  the restore test; a failed run's `.tmp` folder is removed by the next run,
+  and two runs can't overlap (D97).
+- **`deploy/update.sh <tag>`**: updates an install to a release on `main`
+  only, after a pre-update dump, keeps the code before as `app.prev/`,
+  migrates, and checks that `/healthz` reports the new revision.
+  `update.sh --rollback` goes back one step and names the dump to restore
+  when a migration ran. docs/INSTALL.md has a Rollback section now (D98).
+- **The image carries its revision**: `REVISION` (written by `update.sh` or
+  CI with `git describe`) is copied into the image and shown by `/healthz`,
+  `/api/health` and the console's health badge (D98).
+- **Security: `TRUSTED_PEERS`** in `.env`: when set, the
+  `Tailscale-User-Login` header counts only from those addresses (the one
+  Tailscale Serve connects from); unset, as before (D99).
+- **The Joplin lists client is on a network of its own**, so it can't reach
+  the console (D99).
+- **The app and tools containers run an init** as PID 1: a stop is quick and
+  clean instead of a kill after 10 s (D99).
+- **CI**: installs are hash-checked (`requirements.lock` and the new
+  `requirements-dev.lock`), `tools/uicheck` has a committed
+  `package-lock.json`, a `browser-smoke` job runs the browser checks' smoke
+  subset on a made-up library, the Joplin client's Node test runs on Node
+  22, and `.github/dependabot.yml` lists the pip and Joplin npm lock files
+  with version-update pull requests off (D99).
+- **AGENTS.md**: the working rules for coding agents: tests, the write rule,
+  docs each change touches, worktrees, deploys by tag, the private scan.
+- **Docs**: SECURITY.md describes the shared unlock (30 minutes idle, 12
+  hours at most, the key in the password hash file, Lock, the host-name
+  scope), every container with a route out, the login header's peers, the
+  upload limits, the app's rights and what the audit chain detects; the
+  Joplin client's npm advisories are recorded as an accepted baseline.
+  INSTALL describes the real alert path, the update script and Rollback.
+  The README lists the commands. Releases 1.0.1 and 1.0.2 get their tags
+  after the fact.
+
 - **The server's health in the console**: a small dot beside the key bar when
   every check of `/api/health` passes, a red "2 checks failing" when some
   fail; click it for the list (failing checks first, with what they found,
