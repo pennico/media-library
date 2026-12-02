@@ -45,6 +45,10 @@ from . import joplin, joplin_items
 LISTS = {"to watch": "watch", "to read": "read"}
 TMDB_PROVIDER = {"movie": "tmdb_movie", "series": "tmdb_tv"}
 RETRY = datetime.timedelta(hours=24)
+# The same line twice in one note (D73): neither is deleted, because the client could not tell which one was meant;
+# both stay in the note and the Sync page says why.
+TWICE = {"watch": "the same line twice: make them differ, e.g. add (film)",
+         "read": "the same line twice: make them differ, e.g. add the author"}
 MAX_LINES = 500                                         # per note; a longer note is not a list
 KIND_WORDS = {
     "film": "movie", "films": "movie", "movie": "movie", "movies": "movie",
@@ -130,6 +134,16 @@ def list_lines(body, lst, this_year=None):
         if p:
             out.append(p)
     return out
+
+
+def lines_twice(body, lines):
+    """The texts of the title lines that occur more than once in the note, compared as the client compares them when
+    it deletes a line (equal once trimmed), over the whole body."""
+    seen = {}
+    for raw in (body or "").replace("\r\n", "\n").split("\n"):
+        k = raw.strip()
+        seen[k] = seen.get(k, 0) + 1
+    return {p["line"] for p in lines if seen.get(p["line"], 0) > 1}
 
 
 def notes_from_sync(items, notebook=None):
@@ -334,13 +348,20 @@ def run(conn, data, fill=None, tmdb=None, store=None, apply=False, now=None, log
             summary["notes"].append(dict({"id": nid, "title": note["title"].strip(), "notebook": note.get("notebook") or "",
                                           "lines": len(lines)}, **({"conflictCopy": True} if copy_of is not None else {})))
             summary["lines"] += len(lines)
-            remove = []
+            remove, twice, said = [], lines_twice(note.get("body"), lines), set()
             for p in lines:
                 key = (nid, p["line"][:1000])
                 old = prev.get(key)
                 search = old is None or old["state"] == "taken" or old["searched_at"] is None \
-                    or now - old["searched_at"] > RETRY
+                    or now - old["searched_at"] > RETRY or old["problem"] in TWICE.values()
                 label = "{}: {}".format(note["title"].strip(), p["line"])
+                if p["line"] in twice:                    # never in the plan, nothing added; one row for the text
+                    if p["line"] not in said:
+                        said.add(p["line"])
+                        summary["unclear"].append("{}: {}".format(label, TWICE[lst]))
+                        if apply:
+                            save_line(conn, nid, p["line"], lst, "unclear", problem=TWICE[lst])
+                    continue
                 try:
                     if lst == "read":
                         what, found, how = match_book(conn, fill, library, p, search)

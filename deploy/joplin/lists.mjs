@@ -8,10 +8,11 @@
 //   node lists.mjs guard after    the target's shared settings must be as before the sync, else stop for good
 //   node lists.mjs guard show     print them
 //   node lists.mjs notes          the list notes from the local database, as JSON on stdout
-//   node lists.mjs strip          stdin {"notes": [{"id", "remove": [lines]}]}: delete those lines (each once) from
-//                                 each note as it is now, unless it was edited in the last JOPLIN_LISTS_QUIET_MINUTES
-//                                 (20); each note is read back from the database; a note the CLI did not store as
-//                                 sent is put back, and if that fails too nothing syncs again until a person looks
+//   node lists.mjs strip          stdin {"notes": [{"id", "remove": [lines]}]}: delete those lines (each only where the
+//                                 note has it once, trimmed) from each note as it is now, unless it was edited in the
+//                                 last JOPLIN_LISTS_QUIET_MINUTES (20); each note is read back from the database; a
+//                                 note the CLI did not store as sent is put back, and if that fails too nothing syncs
+//                                 again until a person looks
 //
 // What the owner's devices share is the target's info.json: the sync format (3), end-to-end encryption, the note
 // history settings and appMinVersion. A client raises appMinVersion to its own when it syncs, and older apps then
@@ -164,9 +165,11 @@ function strip() {
     if (age < QUIET_MS) { report.push({id: n.id, removed: 0, note: `edited ${Math.round(age / 60e3)} min ago: next time`}); continue; }
     const lines = before.split("\n"); let removed = 0;
     for (const want of n.remove || []) {
-      let k = lines.findIndex(l => l === want);
-      if (k < 0) k = lines.findIndex(l => l.trim() === String(want).trim());
-      if (k >= 0) { lines.splice(k, 1); removed++; }       // the owner may have deleted or changed it meanwhile: then not
+      // only a line that is there once (equal once trimmed): the owner may have deleted or changed it meanwhile, or
+      // written it twice, and then it is not known which one was meant, so both stay (D73)
+      const w = String(want).trim(), at = [];
+      lines.forEach((l, k) => { if (l.trim() === w) at.push(k); });
+      if (at.length === 1) { lines.splice(at[0], 1); removed++; }
     }
     const after = lines.join("\n");
     if (!removed || after === before) { report.push({id: n.id, removed: 0}); continue; }

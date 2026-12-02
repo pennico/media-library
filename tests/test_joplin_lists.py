@@ -4,6 +4,9 @@ the note, and that a second run adds nothing twice. No network: fakes stand in f
 import datetime
 import io
 import json
+import os
+import shutil
+import subprocess
 import uuid
 
 import pytest
@@ -255,6 +258,67 @@ def test_a_conflict_copy_gives_its_own_lines_and_is_never_changed(app):
     assert entry_of(app, b) and len(entry_of(app, a)) == 1, "the late line from the copy is taken, the shared one once"
     assert [n["id"] for n in plan["notes"]] == [note], "the copy is never changed"
     assert [n.get("conflictCopy", False) for n in s["notes"]] == [False, True] and s["notes"][1]["lines"] == 1
+
+
+def test_the_same_line_under_two_headings_stays_in_the_note(app):
+    """A film line and a series line with the same text: the client could not tell which one to delete, so neither
+    goes into the plan; both stay in the note and the Sync page says why, run after run, until they differ."""
+    t = u("Lists Twice")
+    tm = FakeTmdb([("movie", 950001, t, 1984, 10.0), ("movie", 950002, t, 2021, 12.0),     # two films: unclear
+                   ("series", 950003, t, 2025, 5.0)])                                        # one series: sure
+    nid = hexid()
+    body = "# Films\n{0}\n\n# Series\n{0}\n".format(t)
+    for h in (0, 1):
+        s, plan = L.run(app, {"notes": [{"id": nid, "title": "To watch", "body": body}]}, tmdb=tm, apply=True,
+                        now=NOW + datetime.timedelta(hours=h))
+        assert plan == {"notes": []}, "neither line is deleted"
+        assert not s["added"] and not s["taken"] and not s["errors"]
+        assert s["unclear"] == ["To watch: {}: the same line twice: make them differ, e.g. add (film)".format(t)]
+        rows = lines_of(app, nid)
+        assert set(rows) == {t} and rows[t]["state"] == "unclear" and rows[t]["candidates"] == []
+        assert rows[t]["problem"] == "the same line twice: make them differ, e.g. add (film)"
+    assert not entry_of(app, t) and not tm.searches, "nothing added, nothing looked up"
+    # made to differ: each line is taken on its own
+    body = "# Films\n{0} (2021)\n\n# Series\n{0}\n".format(t)
+    s, plan = L.run(app, {"notes": [{"id": nid, "title": "To watch", "body": body}]}, tmdb=tm, apply=True,
+                    now=NOW + datetime.timedelta(hours=2))
+    assert plan["notes"][0]["remove"] == ["{} (2021)".format(t), t]
+    assert sorted(r["kind"] for r in entry_of(app, t)) == ["movie", "series"]
+    assert {r["state"] for r in lines_of(app, nid).values()} == {"taken"}
+
+
+def test_the_same_line_twice_once_trimmed_on_the_read_list(app):
+    """Lines equal once trimmed are the same line (the client compares them so); a line that was looked up before it
+    was doubled is looked up again once it is single, not left with the old reason."""
+    amb, sure = u("Lists Twice Book"), u("Lists Once Book")
+    fill = FakeFill(app, [{"provider": "apple", "title": amb, "authors": ["Ola Smith"]},
+                          {"provider": "openlibrary", "title": amb, "authors": ["Per Jones"]},
+                          {"provider": "apple", "title": sure, "authors": ["Bea Writer"]}])
+    nid, line = hexid(), "{} by Bea Writer".format(sure)
+    twice = "the same line twice: make them differ, e.g. add the author"
+
+    def go(body, h):
+        return L.run(app, {"notes": [{"id": nid, "title": "To read", "body": body}]}, fill=fill, apply=True,
+                     now=NOW + datetime.timedelta(hours=h))
+    go(amb + "\n", 0)
+    assert "different authors" in lines_of(app, nid)[amb]["problem"]
+    s, plan = go("{0}\n  {0}\n{1}\n\t{1}  \n".format(amb, line), 1)
+    rows = lines_of(app, nid)
+    assert plan == {"notes": []} and fill.added == [] and not s["added"]
+    assert set(rows) == {amb, line} and all(r["state"] == "unclear" and r["problem"] == twice for r in rows.values())
+    s, plan = go("{}\n{}\n".format(amb, line), 2)
+    assert plan["notes"][0]["remove"] == [line] and fill.added == [sure]
+    assert "different authors" in lines_of(app, nid)[amb]["problem"], "looked up again, not the old reason"
+
+
+def test_the_client_deletes_only_a_line_that_is_there_once():
+    """deploy/joplin/lists.mjs strip, run by tests/joplin_strip.test.mjs (plain Node 22, no npm install)."""
+    node = shutil.which("node")
+    if not node or subprocess.run([node, "-e", "require('node:sqlite')"], capture_output=True).returncode:
+        pytest.skip("needs Node 22 with node:sqlite")
+    r = subprocess.run([node, "--test", os.path.join(os.path.dirname(__file__), "joplin_strip.test.mjs")],
+                       capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stdout[-4000:] + r.stderr[-2000:]
 
 
 def test_the_console_sees_the_lists_and_the_health_check_follows(cfg, app):
