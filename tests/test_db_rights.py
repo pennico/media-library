@@ -42,6 +42,26 @@ def test_audit_head_and_no_backdated_history(cfg):
             assert not _priv(app, "has_function_privilege('ml_readonly', 'audit.head(bigint)', 'EXECUTE')")
 
 
+def test_platform_position_only(cfg):
+    with migtest.scratch(cfg, upto=34) as s:
+        with db.connect(s.cfg) as app:
+            assert _priv(app, "has_column_privilege('library.platform', 'label', 'UPDATE')"), "the gap before 0035"
+        assert s.migrate(35) == [35]
+        with db.connect(s.cfg) as app:
+            assert not _priv(app, "has_column_privilege('library.platform', 'label', 'UPDATE')")
+            assert not _priv(app, "has_column_privilege('library.platform', 'code', 'UPDATE')")
+            with pytest.raises(errors.InsufficientPrivilege):
+                with tx(app):
+                    app.execute("UPDATE library.platform SET label = 'Renamed' WHERE code = 'other'")
+            with tx(app):          # what the console does (D51): add a place, Other stays last
+                top = app.execute("SELECT max(position) AS p FROM library.platform").fetchone()["p"]
+                app.execute("INSERT INTO library.platform (code, label, position) VALUES ('made_up', 'Made-up place', %s)",
+                            (top,))
+                app.execute("UPDATE library.platform SET position = %s WHERE code = 'other'", (top + 1,))
+            assert [r["code"] for r in app.execute("SELECT code FROM library.platform ORDER BY position DESC LIMIT 2")] \
+                == ["other", "made_up"]
+
+
 def _movie(app, title, locked=False):
     item = app.execute("INSERT INTO catalog.media_item (kind, title, title_language, locked) VALUES ('movie', %s, 'eng', %s)"
                        " RETURNING id", (title, locked)).fetchone()["id"]
