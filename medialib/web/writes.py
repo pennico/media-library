@@ -525,9 +525,9 @@ def restore_reading(conn, login, rid, body):
         if body.get("expect") is not None and not same_time(body["expect"], row["deleted_at"]):
             raise Changed()
         conn.execute("UPDATE library.consumption SET deleted_at = NULL WHERE id = %s", (row["id"],))
-        if row["state"] in ("completed", "dropped"):      # the delete made it To read (same transaction, same time)
-            conn.execute("UPDATE library.entry SET status = %s, status_changed_at = now() WHERE item_id = %s"
-                         " AND status = 'planned' AND status_changed_at = %s", (row["state"], row["item_id"], row["deleted_at"]))
+        if row["state"] in ("completed", "dropped"):      # the status the delete changed (same transaction, same time):
+            conn.execute("UPDATE library.entry SET status = %s, status_changed_at = now() WHERE item_id = %s"   # To read or
+                         " AND status_changed_at = %s", (row["state"], row["item_id"], row["deleted_at"]))     # Abandoned
         sync_status(conn, row["item_id"])
     return row["pid"]
 
@@ -711,7 +711,8 @@ def order_shelf(conn, login, sid, body):
 
 
 def move(conn, login, sid, body):
-    """Drag reorder: {item, to} with `to` the new 1-based position."""
+    """Drag reorder: {item, to} with `to` the new 1-based position among the members the console shows. Members in
+    the trash keep their places; the shown ones move around them. -> the collection's items after it, in order."""
     try:
         to = int(body.get("to"))
     except (TypeError, ValueError):
@@ -719,23 +720,23 @@ def move(conn, login, sid, body):
     with tx(conn, login):
         s = shelf_row(conn, sid)
         ids = ids_for(conn, body.get("item"))
-        cur = conn.execute("SELECT position FROM library.shelf_item WHERE shelf_id = %s AND item_id = %s",
-                           (s["id"], ids["id"])).fetchone()
-        if not cur:
+        rows = conn.execute("""SELECT si.item_id, si.position, i.deleted_at IS NULL AND e.deleted_at IS NULL AS live
+                                 FROM library.shelf_item si
+                                 JOIN catalog.media_item i ON i.id = si.item_id
+                                 LEFT JOIN library.entry e ON e.item_id = si.item_id
+                                WHERE si.shelf_id = %s ORDER BY si.position""", (s["id"],)).fetchall()
+        live = [r["item_id"] for r in rows if r["live"]]
+        if ids["id"] not in live:
             raise LookupError("that item is not in this collection")
-        n = conn.execute("SELECT count(*) AS n FROM library.shelf_item WHERE shelf_id = %s", (s["id"],)).fetchone()["n"]
-        to = max(1, min(n, to))
-        frm = cur["position"]
-        if to == frm:
-            return
-        if to < frm:
-            conn.execute("UPDATE library.shelf_item SET position = position + 1 WHERE shelf_id = %s"
-                         " AND position >= %s AND position < %s", (s["id"], to, frm))
-        else:
-            conn.execute("UPDATE library.shelf_item SET position = position - 1 WHERE shelf_id = %s"
-                         " AND position > %s AND position <= %s", (s["id"], frm, to))
-        conn.execute("UPDATE library.shelf_item SET position = %s WHERE shelf_id = %s AND item_id = %s",
-                     (to, s["id"], ids["id"]))
+        live.remove(ids["id"])
+        live.insert(max(1, min(len(live) + 1, to)) - 1, ids["id"])
+        slots = iter(live)
+        for r in rows:                                     # positions are unique again at commit (deferred)
+            item = next(slots) if r["live"] else r["item_id"]
+            if item != r["item_id"]:
+                conn.execute("UPDATE library.shelf_item SET position = %s WHERE shelf_id = %s AND item_id = %s",
+                             (r["position"], s["id"], item))
+        return shelf_members(conn, s["id"])
 
 
 # ---------------------------------------------------------- add by hand
@@ -1317,8 +1318,8 @@ def set_ended(conn, login, pid, value):
 
 def date_read(conn, login, pid, ended, status):
     """A read / watched date given with a status, or alone (D93, "date read wins"): a date makes it Read (Watched),
-    whatever To read or Reading said, with one finished reading on that date: an open one finishes on it, else the last
-    finished one moves to it, else one is added. An open reading that started after the date goes on (the date is of
+    whatever To read or Reading said, with one finished reading on that date: an open one finishes on it; on one To read
+    (again) one is added, any earlier finished one staying; else the last finished one moves to it. An open reading that started after the date goes on (the date is of
     an earlier reading; Read, when given, then finishes it today, as before). Abandoned stays, given or already so,
     with the date on a finished reading beside it. -> the status still to set (after the platform), or None."""
     if status and status not in STATUSES:
@@ -1330,6 +1331,10 @@ def date_read(conn, login, pid, ended, status):
                               " ('in_progress', 'paused') AND deleted_at IS NULL", (ids_for(conn, pid)["id"],)).fetchone()
         if open_r and (open_r["started_on"] is None or open_r["started_on"] <= period_end(*partial_date(ended, "finished"))):
             set_status(conn, login, pid, {"status": "completed", "date": ended})
+            return None
+        if conn.execute("SELECT status FROM library.entry WHERE item_id = %s",
+                        (ids_for(conn, pid)["id"],)).fetchone()["status"] == "planned":
+            add_reading(conn, login, pid, {"state": "completed", "ended": ended})   # to read (again): a reading of its own
             return None
     set_ended(conn, login, pid, ended)
     return None if status in ("planned", "in_progress", "paused") else status

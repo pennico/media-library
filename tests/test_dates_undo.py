@@ -150,6 +150,24 @@ def test_a_date_read_wins_over_to_read_and_reading(c, app):
     assert d["status"] == "completed" and finished(d) == ["2021-06-07"]
 
 
+def test_a_date_read_on_one_to_read_again_is_a_new_reading(c, app):
+    """Read once, then To read again: a date read is of a new reading on that date (the earlier one stays), Read
+    with or without the status sent, and no reading dated today."""
+    again = [book(app) for _ in range(3)]
+    for pid in again:
+        assert c.call("POST", "api/items/" + pid + "/status", {"status": "completed", "date": "2020-01-02"})[0] == 200
+        assert c.call("POST", "api/items/" + pid + "/status", {"status": "planned"})[0] == 200
+    s, r = c.call("POST", "api/items/batch", {"rows": [{"id": again[0], "ended": "2023-04-05", "status": "completed"},
+                                                         {"id": again[1], "ended": "2023-04-05"}]})
+    assert s == 200 and r["done"] == 2, r["errors"]
+    s, r = c.call("POST", "api/bulk", {"items": [again[2]], "action": "edit", "fields": {"ended": "2023-04-05"}})
+    assert s == 200 and r["done"] == 1, r
+    for pid in again:
+        d = detail(c, pid)
+        assert d["status"] == "completed" and finished(d) == ["2020-01-02", "2023-04-05"], d["readings"]
+        assert len(d["readings"]) == 2
+
+
 # ------------------------------------------------------------------ episodes
 
 def test_no_more_episodes_than_the_season_has(c, app):
@@ -324,6 +342,49 @@ def test_a_deleted_reading_comes_back(c, app):
     assert c.call("POST", "api/items/" + aside + "/status", {"status": "planned"})[0] == 200
     s, d = c.call("POST", "api/readings/" + rid3 + "/restore", {})
     assert s == 200 and d["status"] == "in_progress" and float(d["readings"][0]["progress"]) == 42
+
+
+def test_an_undone_reading_delete_puts_back_abandoned_or_read(c, app):
+    """The Undo puts back the status the delete changed: Read made Abandoned by it (an abandoned reading left) is Read
+    again, and Abandoned made To read is Abandoned again."""
+    pid = book(app)
+    c.call("POST", "api/items/" + pid + "/readings", {"state": "dropped", "ended": "2019"})
+    s, d = c.call("POST", "api/items/" + pid + "/readings", {"state": "completed", "ended": "2021"})
+    assert s == 200 and d["status"] == "completed"
+    rid = next(x["id"] for x in d["readings"] if x["state"] == "completed")
+    s, r = c.call("DELETE", "api/readings/" + rid)
+    assert s == 200 and detail(c, pid)["status"] == "dropped"
+    s, d = c.call("POST", "api/readings/" + rid + "/restore", {"expect": r["deletedAt"]})
+    assert s == 200 and d["status"] == "completed" and len(d["readings"]) == 2
+    gave_up = book(app)
+    s, d = c.call("POST", "api/items/" + gave_up + "/status", {"status": "dropped", "date": "2022"})
+    rid = d["readings"][0]["id"]
+    s, r = c.call("DELETE", "api/readings/" + rid)
+    assert s == 200 and detail(c, gave_up)["status"] == "planned"
+    s, d = c.call("POST", "api/readings/" + rid + "/restore", {"expect": r["deletedAt"]})
+    assert s == 200 and d["status"] == "dropped"
+
+
+def test_a_drag_with_a_member_in_the_trash(c, app):
+    """The page counts the members it shows; one in the trash keeps its place, and the drag's Undo goes through."""
+    a, x, b, d = book(app), book(app), book(app), book(app)
+    sid = c.call("POST", "api/shelves", {"name": uniq("Made-up collection")})[1]["id"]
+    assert c.call("POST", "api/shelves/" + sid + "/items", {"add": [a, x, b, d]})[0] == 200
+    assert c.call("POST", "api/items/" + x + "/trash")[0] == 200
+    before = c.call("POST", "api/shelves/" + sid + "/items", {})[1]["items"]
+    assert before == [a, b, d]
+    s, r = c.call("POST", "api/shelves/" + sid + "/move", {"item": a, "to": 2})            # a dragged before d
+    assert s == 200 and r["items"] == [b, a, d]
+    shown = next(s_ for s_ in c.call("GET", "api/library")[1]["shelves"] if s_["id"] == sid)["items"]
+    assert shown == [b, a, d]
+    s, r = c.call("POST", "api/shelves/" + sid + "/move", {"item": d, "to": 1})
+    assert s == 200 and r["items"] == [d, b, a]
+    s, r = c.call("POST", "api/shelves/" + sid + "/order", {"items": before, "expect": [d, b, a]})
+    assert s == 200 and r["items"] == before
+    s, r = c.call("POST", "api/shelves/" + sid + "/move", {"item": d, "to": 1})
+    assert s == 200 and r["items"] == [d, a, b]
+    assert c.call("POST", "api/items/" + x + "/restore")[0] == 200
+    assert c.call("POST", "api/shelves/" + sid + "/items", {})[1]["items"] == [d, a, b, x]    # its place kept
 
 
 # ------------------------------------------------------------------ Undo refused when changed since

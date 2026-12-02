@@ -3203,7 +3203,7 @@ document.addEventListener("click", async e => {
   if (t.id === "rf-delete") { const rid = st.readingEdit, id = st.selected;
     if (await act(async () => { const r = await api.deleteReading(rid); await afterItemChange();
       toast("Reading deleted", false, r?.deletedAt ? {label: "Undo", run: () => act(async () => { const d = await api.restoreReading(rid, r.deletedAt);   // D53, D93
-        if (st.selected === id) { await afterItemChange(d); renderDetail(); } else mergeRows(await api.rows([id])); toast("Undone"); }, null, "undo:reading:" + rid)} : null); focusUndo(); })) st.readingEdit = null;
+        if (st.selected === id) { await afterItemChange(d); renderDetail(); } else { mergeRows(await api.rows([id])); renderDatabase(); } toast("Undone"); }, null, "undo:reading:" + rid)} : null); focusUndo(); })) st.readingEdit = null;
     renderDetail(); return; }
   if (t.id === "ed-edit") { if (!canEdit()) return act(GATE); st.editing = true; renderDetail(); return; }
   if (t.id === "ef-cancel") { st.editing = false; renderDetail(); return; }
@@ -3857,8 +3857,10 @@ function enableDrag(grid) {
       if (!steps.length) return;
       const before = [...shelf.items], sid = shelf.id, ukey = "undo:drag:" + sid + ":" + (++COLL.seq);
       shelf.items = order; LIBREV++; renderDatabase();
-      try { for (const [m, to] of steps) await api.move(shelf.id, m, to); } catch (er) { toast(er.message, true); LIB = await api.library(); renderDatabase(); return; }
-      toast("Moved", false, {label: "Undo", run: () => act(async () => { const r = await api.orderShelf(sid, before, order), s = LIB.shelves.find(x => x.id === sid);
+      let after = order;     // the server's answer: the order the Undo expects to find
+      try { for (const [m, to] of steps) after = (await api.move(shelf.id, m, to)).items || after; } catch (er) { toast(er.message, true); LIB = await api.library(); renderDatabase(); return; }
+      if (after.join() !== order.join()) { shelf.items = after; LIBREV++; renderDatabase(); }
+      toast("Moved", false, {label: "Undo", run: () => act(async () => { const r = await api.orderShelf(sid, before, after), s = LIB.shelves.find(x => x.id === sid);
         if (s) s.items = r.items; LIBREV++; renderDatabase(); toast("Undone"); }, null, ukey)});
     };
     const cleanup = () => {
