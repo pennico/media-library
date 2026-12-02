@@ -15,6 +15,7 @@ Reading apps (Readest) use /opds and /kosync instead: the owner's Tailscale
 login plus the reading-app login (reader.py), no cookie, no Origin check
 (the app sends its own Origin).
 """
+import base64
 import glob
 import gzip
 import hashlib
@@ -52,7 +53,8 @@ LIB_TTL = 30                              # seconds a built /api/library answer 
 SHA_RE = re.compile(r"^/thumbs/([0-9a-f]{64})-(\d+)\.jpg$")
 COVER_RE = re.compile(r"^/covers/([0-9a-f]{2})/([0-9a-f]{64})\.(jpg|png|webp)$")
 UUID = r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"
-CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline';"
+# The console page's inline scripts are allowed by their sha256 (page_csp), not by 'unsafe-inline'.
+CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline';"
        " img-src 'self' data: https://*.mzstatic.com https://covers.openlibrary.org https://books.google.com"
        " https://image.tmdb.org;"
        " frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
@@ -67,6 +69,8 @@ ICONS = {"/favicon.ico": ("icon-32.png", "image/png"), "/icon-32.png": ("icon-32
          "/icon.svg": ("icon.svg", "image/svg+xml"), "/apple-touch-icon.png": ("icon-180.png", "image/png")}
 READER_JS = re.compile(r"^/(reader\.js|vendor/foliate-js/(vendor/)?[a-z-]+\.js)$")
 DOC = r"([0-9a-f]{32})"
+INLINE_SCRIPT = re.compile(rb"<script\b([^>]*)>(.*?)</script\s*>", re.S | re.I)
+_page_csp = {}
 FRIENDLY = writes.FRIENDLY
 
 
@@ -86,6 +90,25 @@ def gzip_cached(data, key=None):
             _gz_cache.clear()
         _gz_cache[key] = out
     return out
+
+
+def page_csp(html, key=None):
+    """The console CSP for this page: every inline <script> element's sha256 joins script-src, so the page's own
+    scripts run and nothing else inline does (style-src keeps 'unsafe-inline')."""
+    if key is not None and key in _page_csp:
+        return _page_csp[key]
+    sources = []
+    for attrs, text in INLINE_SCRIPT.findall(html):
+        if re.search(rb"\ssrc\s*=", b" " + attrs, re.I):
+            continue
+        text = text.replace(b"\r\n", b"\n").replace(b"\r", b"\n")      # as the browser's parser hands it over
+        sources.append("'sha256-{}'".format(base64.b64encode(hashlib.sha256(text).digest()).decode()))
+    csp = CSP.replace("script-src 'self';", "script-src 'self'{};".format("".join(" " + x for x in sources)), 1)
+    if key is not None:
+        if len(_page_csp) >= 8:
+            _page_csp.clear()
+        _page_csp[key] = csp
+    return csp
 
 
 def lock_message(app):
@@ -420,7 +443,10 @@ def make_handler(app):
                 if etag in [t.strip() for t in self.headers.get("If-None-Match", "").split(",")]:
                     return self.send(200, b"", ctype, csp=csp, cache=cache or "no-cache", etag=etag)
                 with open(path, "rb") as fh:
-                    return self.send(200, fh.read(), ctype, csp=csp, cache=cache or "no-cache", etag=etag)
+                    data = fh.read()
+                if name == "index.html":
+                    csp = page_csp(data, etag)
+                return self.send(200, data, ctype, csp=csp, cache=cache or "no-cache", etag=etag)
             except OSError:
                 return self.error(404, name + " missing")
 

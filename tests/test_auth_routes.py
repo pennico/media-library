@@ -217,6 +217,50 @@ def test_lockout_says_how_long_and_mentions_passkeys_only_when_there_are_some(fr
         os.remove(site["tmp"] / "passkeys.json")
 
 
+# ------------------------------------------------------- console CSP
+
+class Scripts(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.inline, self._in = [], None
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "script" and "src" not in dict(attrs):
+            self._in = []
+
+    def handle_data(self, data):
+        if self._in is not None:
+            self._in.append(data)
+
+    def handle_endtag(self, tag):
+        if tag == "script" and self._in is not None:
+            self.inline.append("".join(self._in))
+            self._in = None
+
+
+def test_console_csp_allows_its_inline_scripts_by_hash_only(site):
+    s, page, h = call(site, "GET", "", console=False)
+    csp = h["Content-Security-Policy"]
+    script_src = csp.split("script-src", 1)[1].split(";")[0]
+    assert s == 200 and "unsafe-inline" not in script_src and "'unsafe-inline'" in csp.split("style-src", 1)[1].split(";")[0]
+    p = Scripts()
+    p.feed(page.decode("utf-8"))
+    assert p.inline                                       # the page has inline scripts, and each is allowed
+    for text in p.inline:
+        digest = base64.b64encode(hashlib.sha256(text.encode("utf-8")).digest()).decode()
+        assert "'sha256-{}'".format(digest) in script_src.split()
+    assert len([x for x in script_src.split() if x.startswith("'sha256-")]) == len(p.inline)
+    s, _, h = call(site, "GET", "api/library", console=False)
+    assert "unsafe-inline" not in h["Content-Security-Policy"].split("script-src", 1)[1].split(";")[0]
+
+
+def test_page_csp_hashes_every_inline_script_and_skips_src():
+    html = b"<script>a()</script><script src='x.js'></script><SCRIPT type=module>\r\nb()</SCRIPT >"
+    want = [base64.b64encode(hashlib.sha256(t).digest()).decode() for t in (b"a()", b"\nb()")]
+    src = server.page_csp(html).split("script-src", 1)[1].split(";")[0].split()
+    assert src == ["'self'"] + ["'sha256-{}'".format(w) for w in want]
+
+
 # ------------------------------------------------------- reading apps
 
 def kosync(site, path, user=USER, key=KEY, method="GET", body=None, **headers):
