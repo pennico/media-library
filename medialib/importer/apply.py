@@ -338,6 +338,11 @@ class Writer:
             prov = dict(r["prov"], edition_id={"src": "yamtrack", "ref": "the book's primary edition"})
             self.upsert("library.consumption", r["key"], cols, prov, r["source"],
                         extra={"item_id": item_id, "source": r["source"]}, title=title)
+        if w["history"] and not self.one("SELECT has_function_privilege('audit.record_external(text, jsonb, jsonb,"
+                                         " jsonb, timestamptz)', 'EXECUTE') AS ok")["ok"]:
+            # since 0033 the app may not write history with a past time (D94): this retired import needs a one-off grant
+            raise RuntimeError("importing history needs a one-off GRANT EXECUTE ON FUNCTION audit.record_external(text,"
+                               " jsonb, jsonb, jsonb, timestamptz) TO ml_app (revoke it after the run)")
         for h in w["history"]:
             if self.one("SELECT 1 AS x FROM audit.change WHERE occurred_at IS NOT NULL AND reason = %s", h["ref"]):
                 self.counts[("audit.history", "unchanged")] += 1

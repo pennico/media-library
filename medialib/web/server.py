@@ -33,7 +33,7 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
-from .. import db, migrate
+from .. import audit_head, db, migrate
 from ..covers import CoverStore, make_thumb
 from ..feeds import kosync
 from ..fill import service as fill_service
@@ -143,6 +143,9 @@ class App:
         self.backup_dir = os.environ.get("MEDIALIB_BACKUP_DIR", "")
         self.audit_verified = None
         self.health_lock = threading.Lock()
+        # the audit chain's head as the health check last saw it, kept across restarts (D94)
+        self.audit_head_file = os.path.join(state_dir, audit_head.FILE) if state_dir else None
+        self.audit_head = audit_head.load(self.audit_head_file)
         self.revision = read_revision()
 
     def library_bytes(self):
@@ -1011,7 +1014,7 @@ def health(app):
             add("sort collations match the ICU library", not drift,
                 "reindex + REFRESH VERSION needed for " + ", ".join(drift) if drift else "ok")
             with app.health_lock:
-                start = app.audit_verified
+                start, kept = app.audit_verified, app.audit_head
             r = q("SELECT * FROM audit.verify(%s)", start)
             if r["first_bad"] is None:
                 last = q("SELECT max(id) AS m FROM audit.change")["m"]
@@ -1019,6 +1022,7 @@ def health(app):
                     app.audit_verified = last
             add("audit chain intact", r["first_bad"] is None,
                 "{} new rows checked".format(r["checked"]) if r["first_bad"] is None else "broken at row {}".format(r["first_bad"]))
+            add("audit chain head kept", *keep_audit_head(app, conn, kept, r["first_bad"] is None))
             j = q("SELECT status, extract(epoch FROM now() - coalesce(finished_at, started_at)) / 3600 AS age"
                   " FROM ingest.run WHERE tool = 'joplin' AND mode = 'apply' ORDER BY id DESC LIMIT 1")
             if j:      # only once the feed is set up
@@ -1072,6 +1076,25 @@ def wal_archiving(mode, a):
     if since is None or (a["now"] - since).total_seconds() > WAL_STALE_H * 3600:
         return False, detail + "; nothing archived for over {} h".format(WAL_STALE_H)
     return True, detail
+
+
+def keep_audit_head(app, conn, kept, chain_ok):
+    """The audit chain's head (D94): the head the health check saw last must still be there, with the same hash
+    and the same number of rows up to it; then, while the chain is intact, the head now is kept in its place (in
+    memory and in the state folder, so a restart keeps it). A failure leaves the kept head as it was, so the check
+    stays red until someone looks (and removes the state file after a restore to an older point). -> (ok, detail)"""
+    ok, detail = audit_head.compare(kept, audit_head.read(conn, kept["id"]) if kept else None)
+    if ok and chain_ok:
+        now = audit_head.read(conn)
+        if now["id"] is not None and now != kept:
+            with app.health_lock:
+                app.audit_head = now
+            if app.audit_head_file:
+                try:
+                    audit_head.save(app.audit_head_file, now)
+                except OSError as e:
+                    print("health: could not keep the audit head in {}: {}".format(app.audit_head_file, e))
+    return ok, detail
 
 
 REVISION_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "REVISION")

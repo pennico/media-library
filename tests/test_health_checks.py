@@ -1,9 +1,17 @@
-"""The health check (DESIGN.md §5.8): WAL archiving that is off or stalled fails it, /api/health and /healthz say the
+"""The health check (DESIGN.md §5.8): WAL archiving that is off or stalled fails it, the audit chain's head is kept
+outside the database and a chain cut or rewritten at its end fails it (D94), /api/health and /healthz say the
 revision, and the Sync page is told when an hourly feed counts as late."""
 import datetime
+import json
+import os
 
 import pytest
 
+import migtest
+from conftest import add_entry, new_book, tx
+from medialib import __main__ as cli
+from medialib import db
+from medialib.web import auth as auth_mod
 from medialib.web import queries, server
 from test_web import Client, site  # noqa: F401 - the running console
 
@@ -75,3 +83,141 @@ def test_revision_from_env_or_file(tmp_path):
 def test_sync_is_told_when_a_feed_is_late(app):
     r = queries.reading_apps(app)
     assert r["lists"]["lateAfterHours"] == r["joplin"]["lateAfterHours"] == queries.FEED_LATE_H == 3
+
+
+# ----------------------------------------------------------------- the audit chain's head (D94)
+
+def _app(c, state):
+    pw = os.path.join(state, "password")
+    os.makedirs(state, exist_ok=True)
+    with open(pw, "w") as fh:
+        fh.write(auth_mod.hash_password("made-up password") + "\n")
+    return server.App(c, owner_login="owner@example.test", origin="http://127.0.0.1:1", password_file=pw,
+                      passkeys_file=os.path.join(state, "passkeys.json"), state_dir=state, cookie_secure=False)
+
+
+def _check(app, name):
+    res = server.health(app)
+    got = [c for c in res["checks"] if c["name"] == name]
+    assert len(got) == 1, res["checks"]
+    return got[0]
+
+
+def _write(c, title):
+    with db.connect(c) as conn:
+        with tx(conn, source="owner", client="test"):
+            item, _ = new_book(conn, title)
+            add_entry(conn, item)
+
+
+def _as_owner_of_audit(su, *stmts):
+    """What the table's owner (or a superuser) can do: switch the append-only rule off for a moment."""
+    su.execute("ALTER TABLE audit.change DISABLE TRIGGER append_only")
+    su.execute("ALTER TABLE audit.change DISABLE TRIGGER append_only_truncate")
+    try:
+        for s in stmts:
+            su.execute(s)
+    finally:
+        su.execute("ALTER TABLE audit.change ENABLE TRIGGER append_only")
+        su.execute("ALTER TABLE audit.change ENABLE TRIGGER append_only_truncate")
+
+
+RECHAIN_FROM = """DO $$
+DECLARE c audit.change; prev bytea; start bigint := {start};
+BEGIN
+  SELECT hash INTO prev FROM audit.change WHERE id < start ORDER BY id DESC LIMIT 1;
+  FOR c IN SELECT * FROM audit.change WHERE id >= start ORDER BY id LOOP
+    c.prev_hash := prev;
+    c.hash := sha256(coalesce(prev, '\\x'::bytea) || audit.canonical(c));
+    UPDATE audit.change SET prev_hash = c.prev_hash, hash = c.hash WHERE id = c.id;
+    prev := c.hash;
+  END LOOP;
+END $$"""
+
+
+def test_health_keeps_the_audit_head(cfg, tmp_path, capsys):
+    from medialib import audit_head
+    with migtest.scratch(cfg) as s:
+        c = s.cfg
+        su = db.connect(c, db.ROLE_SUPERUSER, autocommit=True)
+        state = str(tmp_path / "state")
+        app = _app(c, state)
+        try:
+            _write(c, "Made-up head book one")
+            first = _check(app, "audit chain head kept")
+            assert first["ok"], first
+            kept = audit_head.load(os.path.join(state, audit_head.FILE))
+            with db.connect(c) as conn:
+                assert kept == audit_head.read(conn) and kept["count"] > 1
+            _write(c, "Made-up head book two")
+            assert _check(app, "audit chain head kept")["ok"]
+            kept = audit_head.load(os.path.join(state, audit_head.FILE))
+            assert app.audit_head == kept
+
+            # the CLI prints the same head, and checks a head printed earlier
+            assert cli.main(["--db", c.db_name, "audit-head"]) == 0
+            printed = json.loads(capsys.readouterr().out)
+            assert printed == kept
+            (tmp_path / "head.json").write_text(json.dumps(printed))
+            assert cli.main(["--db", c.db_name, "audit-head", "--check", str(tmp_path / "head.json")]) == 0
+            assert capsys.readouterr().out.startswith("ok: ")
+
+            # 1. the newest rows taken off the end: audit.verify() still says intact, the kept head says no
+            _as_owner_of_audit(su, "DELETE FROM audit.change WHERE id = (SELECT max(id) FROM audit.change)")
+            assert _check(app, "audit chain intact")["ok"], "what verify() alone cannot see"
+            bad = _check(app, "audit chain head kept")
+            assert not bad["ok"] and "row {} is gone".format(kept["id"]) in bad["detail"], bad
+            assert server.health(app)["ok"] is False
+            assert cli.main(["--db", c.db_name, "audit-head", "--check", str(tmp_path / "head.json")]) == 1
+            assert capsys.readouterr().out.startswith("FAIL: ")
+            _write(c, "Made-up head book three")         # a new row on the cut chain does not heal it
+            assert not _check(app, "audit chain head kept")["ok"]
+            assert audit_head.load(os.path.join(state, audit_head.FILE)) == kept, "a failure keeps the head it had"
+            # a restart reads the kept head from the state folder
+            app.close()
+            app = _app(c, state)
+            assert app.audit_head == kept and not _check(app, "audit chain head kept")["ok"]
+
+            # 2. the last row rewritten and its hash computed again
+            os.remove(os.path.join(state, audit_head.FILE))   # after a look: forget the old head, start again
+            app.close()
+            app = _app(c, state)
+            assert app.audit_head is None and _check(app, "audit chain head kept")["ok"]
+            head = app.audit_head
+            _as_owner_of_audit(su, "UPDATE audit.change SET reason = 'rewritten' WHERE id = {}".format(head["id"]),
+                               RECHAIN_FROM.format(start=head["id"]))
+            assert _check(app, "audit chain intact")["ok"]
+            bad = _check(app, "audit chain head kept")
+            assert not bad["ok"] and "rewritten" in bad["detail"], bad
+
+            # 3. emptied
+            os.remove(os.path.join(state, audit_head.FILE))
+            app.close()
+            app = _app(c, state)
+            assert _check(app, "audit chain head kept")["ok"]
+            _as_owner_of_audit(su, "TRUNCATE audit.change")
+            assert _check(app, "audit chain intact")["ok"]
+            bad = _check(app, "audit chain head kept")
+            assert not bad["ok"] and "the chain ends at no row" in bad["detail"], bad
+        finally:
+            app.close()
+            su.close()
+
+
+def test_audit_head_compare_and_file(tmp_path):
+    from medialib import audit_head
+    h = {"id": 10, "hash": "ab" * 32, "count": 9}
+    assert audit_head.compare(None, None)[0]
+    assert audit_head.compare(h, dict(h)) == (True, "row 10 as kept (9 rows up to it)")
+    assert not audit_head.compare(h, dict(h, id=8))[0]
+    assert not audit_head.compare(h, dict(h, hash="cd" * 32))[0]
+    ok, detail = audit_head.compare(h, dict(h, count=8))         # a row in the middle gone, the rest chained again
+    assert not ok and "8 rows up to row 10, 9 when it was kept" == detail
+    p = str(tmp_path / "x" / audit_head.FILE)
+    assert audit_head.load(p) is None
+    audit_head.save(p, h)
+    assert audit_head.load(p) == h and os.listdir(os.path.dirname(p)) == [audit_head.FILE]
+    for junk in ("{", '{"id": "10", "hash": "ab", "count": 9}', '{"id": true, "hash": "%s", "count": 1}' % ("ab" * 32)):
+        with open(p, "w") as fh:
+            fh.write(junk)
+        assert audit_head.load(p) is None

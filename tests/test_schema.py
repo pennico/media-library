@@ -509,14 +509,23 @@ def test_audit_chain_detects_tampering(app, su):
         su.execute("ALTER TABLE audit.change ENABLE TRIGGER append_only")
 
 
-def test_record_external_history(app):
+def test_record_external_history(app, cfg):
+    # the app may not write history with a past time (D94): only the table owner can, e.g. a one-off import
     with tx(app, source="yamtrack", client="importer"):
         item, _ = new_book(app)
-        app.execute("SELECT audit.record_external('library.entry', jsonb_build_object('item_id', %s::bigint),"
-                    " '{\"rating\": 8}', '{\"rating\": 9}', '2026-10-19 17:11:24+00')", (item,))
-    with pytest.raises(errors.CheckViolation):
+    with pytest.raises(errors.InsufficientPrivilege):
         with tx(app, source="yamtrack", client="importer"):
-            app.execute("SELECT audit.record_external('library.entry', '{}', '{}', '{}', now() + interval '1 day')")
+            app.execute("SELECT audit.record_external('library.entry', jsonb_build_object('item_id', %s::bigint),"
+                        " '{\"rating\": 8}', '{\"rating\": 9}', '2026-10-19 17:11:24+00')", (item,))
+    with db.connect(cfg, db.ROLE_MIGRATOR) as owner:
+        owner.execute("SET ROLE ml_owner")
+        with tx(owner, source="yamtrack", client="importer"):
+            owner.execute("SELECT audit.record_external('library.entry', jsonb_build_object('item_id', %s::bigint),"
+                          " '{\"rating\": 8}', '{\"rating\": 9}', '2026-10-19 17:11:24+00')", (item,))
+        with pytest.raises(errors.CheckViolation):
+            with tx(owner, source="yamtrack", client="importer"):
+                owner.execute("SELECT audit.record_external('library.entry', '{}', '{}', '{}', now() + interval '1 day')")
+    assert app.execute("SELECT occurred_at FROM audit.change ORDER BY id DESC LIMIT 1").fetchone()["occurred_at"].year == 2026
 
 
 # ------------------------------------------------------------------ roles
