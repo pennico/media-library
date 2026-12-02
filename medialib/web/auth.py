@@ -15,6 +15,7 @@ the signature counters this console has seen are kept in its own state file,
 so a counter can never go backwards across both consoles' views.
 """
 import base64
+import fcntl
 import hashlib
 import hmac
 import json
@@ -33,6 +34,7 @@ MAX_FAILS = 5
 MAX_UNLOCK_S = 12 * 3600                 # an unlock in use lasts at most this long, then Touch ID or the password again
 UNLOCK_CONTEXT = b"console-unlock-v1"
 UNLOCK_COOKIE, UNLOCK_COOKIE_DEV = "__Host-console_unlock", "console_unlock"
+FAMILY_LEN = 16                          # the nonce's first characters: the unlock it belongs to, kept across renewals
 
 
 def b64u(data):
@@ -99,8 +101,11 @@ class Auth:
         self.password_file = password_file
         self.passkeys_file = passkeys_file
         self.counters_file = os.path.join(state_dir, "passkey-counters.json") if state_dir else None
+        # unlocks ended by Lock, until their 12-hour cap: shared with every console process using this state folder
+        self.ended_file = os.path.join(state_dir, "ended-unlocks.json") if state_dir else None
+        self._ended_seen = (None, {})            # (file stat, its contents) last read
         self.session_s = session_s
-        self._ended = {}                         # nonces locked here, until they expire
+        self._ended = {}                         # unlock families locked here, until their cap (also without a state folder)
         self._fallback = secrets.token_bytes(32)   # no password file: an unlock only this process knows
         self._challenges = {}
         self._fails = []
@@ -121,6 +126,9 @@ class Auth:
     # host actions). It locks after `session_s` without use and at the latest MAX_UNLOCK_S after Touch ID or the
     # password; a restart no longer locks it; a new password ends every unlock (the key comes from the password file).
     # Value: v1.<unlocked at>.<until>.<nonce>.<mac>, mac = HMAC-SHA256(HMAC-SHA256(password file, UNLOCK_CONTEXT), the rest).
+    # The nonce's first FAMILY_LEN characters name the unlock and stay the same when it is renewed; Lock ends that
+    # family (every copy of the cookie, renewed or not) in the state folder, so a restart or another console process
+    # reading the same folder refuses it too, until the family's 12-hour cap. Other consoles see the nonce as opaque.
 
     def _key(self):
         try:
@@ -130,12 +138,13 @@ class Auth:
             raw = b""
         return hmac.new(raw, UNLOCK_CONTEXT, hashlib.sha256).digest() if raw else self._fallback
 
-    def start_session(self, first=None):
-        """A new unlock (`first` keeps the time of the unlock it renews): (cookie value, until)."""
+    def start_session(self, first=None, family=None):
+        """A new unlock (`first` and `family` keep those of the unlock it renews): (cookie value, until)."""
         now = time.time()
         first = int(first or now)
         until = math.ceil(min(now + self.session_s, first + MAX_UNLOCK_S))
-        body = "v1.{}.{}.{}".format(first, until, secrets.token_urlsafe(12))
+        family = family or secrets.token_urlsafe(12)[:FAMILY_LEN]
+        body = "v1.{}.{}.{}{}".format(first, until, family, secrets.token_urlsafe(6))
         return body + "." + b64u(hmac.new(self._key(), body.encode(), hashlib.sha256).digest()), float(until)
 
     def _parse(self, token):
@@ -152,10 +161,13 @@ class Auth:
         now = time.time()
         if until <= now or first > now + 60 or until - first > MAX_UNLOCK_S:
             return None
+        family = parts[3][:FAMILY_LEN]
         with self._lock:
-            if parts[3] in self._ended:
+            if family in self._ended:
                 return None
-        return first, until, parts[3]
+        if family in self._ended_on_disk():
+            return None
+        return first, until, family
 
     def session_until(self, token):
         got = self._parse(token)
@@ -167,19 +179,54 @@ class Auth:
         got = self._parse(token)
         if not got:
             return None
-        first, until, _nonce = got
+        first, until, family = got
         if until - time.time() > self.session_s - 60 or until >= first + MAX_UNLOCK_S:
             return None
-        return self.start_session(first)
+        return self.start_session(first, family)
 
     def end_session(self, token):
-        """Lock: the browser drops the cookie (every console's), and this console refuses that value from now on."""
+        """Lock: the browser drops the cookie (every console's), and every copy of this unlock, renewed or not, is
+        refused from now on by every console process that uses this state folder, until its 12-hour cap."""
         got = self._parse(token)
-        if got:
-            now = time.time()
-            with self._lock:
-                self._ended = {k: v for k, v in self._ended.items() if v > now}
-                self._ended[got[2]] = float(got[1])
+        if not got:
+            return
+        now, cap = time.time(), float(got[0] + MAX_UNLOCK_S)
+        with self._lock:
+            self._ended = {k: v for k, v in self._ended.items() if v > now}
+            self._ended[got[2]] = cap
+        if not self.ended_file:
+            return
+        os.makedirs(os.path.dirname(self.ended_file), exist_ok=True)
+        with open(self.ended_file + ".lock", "a") as lk:            # two processes locking at once keep both
+            fcntl.flock(lk, fcntl.LOCK_EX)
+            data = {k: v for k, v in self._read_ended().items() if v > now}
+            data[got[2]] = cap
+            fd, tmp = tempfile.mkstemp(dir=os.path.dirname(self.ended_file))
+            with os.fdopen(fd, "w") as fh:
+                json.dump(data, fh)
+            os.replace(tmp, self.ended_file)
+
+    def _read_ended(self):
+        try:
+            with open(self.ended_file, encoding="utf-8") as fh:
+                data = json.load(fh)
+            return {str(k): float(v) for k, v in data.items()} if isinstance(data, dict) else {}
+        except (OSError, ValueError, TypeError, AttributeError):
+            return {}
+
+    def _ended_on_disk(self):
+        """The families ended in the state folder (read again only when the file changed)."""
+        if not self.ended_file:
+            return {}
+        try:
+            st = os.stat(self.ended_file)
+            key = (st.st_mtime_ns, st.st_size, st.st_ino)
+        except OSError:
+            return {}
+        seen = self._ended_seen
+        if seen[0] != key:
+            seen = self._ended_seen = (key, self._read_ended())
+        return seen[1]
 
     def locked_out(self):
         now = time.time()
@@ -190,6 +237,21 @@ class Auth:
     def fail(self):
         with self._lock:
             self._fails.append(time.time())
+
+    def lock_left(self):
+        """Seconds until the password may be tried again (0: it may now): until enough failures of the sliding
+        window have aged out of it, from the oldest one that counts."""
+        now = time.time()
+        with self._lock:
+            self._fails[:] = [t for t in self._fails if now - t < FAIL_WINDOW_S]
+            if len(self._fails) < MAX_FAILS:
+                return 1 if self._inflight and len(self._fails) + self._inflight >= MAX_FAILS else 0
+            return max(1, math.ceil(sorted(self._fails)[-MAX_FAILS] + FAIL_WINDOW_S - now))
+
+    def fails_in_window(self):
+        now = time.time()
+        with self._lock:
+            return sum(1 for t in self._fails if now - t < FAIL_WINDOW_S)
 
     def begin_try(self):
         """Check the lockout and reserve one try in one step (tries still being checked count as failures);

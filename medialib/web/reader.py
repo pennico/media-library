@@ -71,6 +71,10 @@ class Reader:
             return self._ok(headers.get("x-auth-user"), headers.get("x-auth-key") or "", md5_form=True)
         return self.check_basic(headers.get("Authorization"))
 
+    def is_user(self, username):
+        """The configured user name: a refused try with it counts towards the lockout, any other name does not."""
+        return bool(self.user) and isinstance(username, str) and hmac.compare_digest(username.encode(), self.user.encode())
+
     def check_create(self, username, key):
         """POST /users/create with the configured user and password: say yes,
         so an app that 'registers' on first use gets in. Anything else: no."""

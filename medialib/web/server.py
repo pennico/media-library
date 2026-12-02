@@ -1,7 +1,8 @@
 """The console's web side: page, JSON API, covers.
 
 Standard-library HTTP server (like agent-console) behind Tailscale Serve.
-Reads are open to the tailnet; every write needs, as in agent-console:
+Reads are open to the tailnet, except book files and the reader page (the
+owner's Tailscale login, no unlock); every write needs, as in agent-console:
   - the owner's Tailscale login (Tailscale-User-Login == OWNER_LOGIN),
   - a live unlock session (password or passkey, 30 minutes; cookie
     HttpOnly, SameSite=Strict, Secure + __Host- prefix behind https),
@@ -14,6 +15,7 @@ Reading apps (Readest) use /opds and /kosync instead: the owner's Tailscale
 login plus the reading-app login (reader.py), no cookie, no Origin check
 (the app sends its own Origin).
 """
+import base64
 import glob
 import gzip
 import hashlib
@@ -48,11 +50,11 @@ MAX_EBOOK = 500 * 1024 * 1024
 SUGGEST_BATCH = 10                     # books per Suggest series request (D84): one or two Open Library requests each
 THUMB_WIDTHS = (160, 320, 480, 640)      # the shelf picks one for the cover's size and the screen (srcset)
 LIB_TTL = 30                              # seconds a built /api/library answer is reused while nothing changed
-LOCKED = "Too many wrong passwords. Try again in 10 minutes, or use Touch ID / Face ID."
 SHA_RE = re.compile(r"^/thumbs/([0-9a-f]{64})-(\d+)\.jpg$")
 COVER_RE = re.compile(r"^/covers/([0-9a-f]{2})/([0-9a-f]{64})\.(jpg|png|webp)$")
 UUID = r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"
-CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline';"
+# The console page's inline scripts are allowed by their sha256 (page_csp), not by 'unsafe-inline'.
+CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline';"
        " img-src 'self' data: https://*.mzstatic.com https://covers.openlibrary.org https://books.google.com"
        " https://image.tmdb.org;"
        " frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
@@ -67,6 +69,8 @@ ICONS = {"/favicon.ico": ("icon-32.png", "image/png"), "/icon-32.png": ("icon-32
          "/icon.svg": ("icon.svg", "image/svg+xml"), "/apple-touch-icon.png": ("icon-180.png", "image/png")}
 READER_JS = re.compile(r"^/(reader\.js|vendor/foliate-js/(vendor/)?[a-z-]+\.js)$")
 DOC = r"([0-9a-f]{32})"
+INLINE_SCRIPT = re.compile(rb"<script\b([^>]*)>(.*?)</script\s*>", re.S | re.I)
+_page_csp = {}
 FRIENDLY = writes.FRIENDLY
 
 
@@ -86,6 +90,32 @@ def gzip_cached(data, key=None):
             _gz_cache.clear()
         _gz_cache[key] = out
     return out
+
+
+def page_csp(html, key=None):
+    """The console CSP for this page: every inline <script> element's sha256 joins script-src, so the page's own
+    scripts run and nothing else inline does (style-src keeps 'unsafe-inline')."""
+    if key is not None and key in _page_csp:
+        return _page_csp[key]
+    sources = []
+    for attrs, text in INLINE_SCRIPT.findall(html):
+        if re.search(rb"\ssrc\s*=", b" " + attrs, re.I):
+            continue
+        text = text.replace(b"\r\n", b"\n").replace(b"\r", b"\n")      # as the browser's parser hands it over
+        sources.append("'sha256-{}'".format(base64.b64encode(hashlib.sha256(text).digest()).decode()))
+    csp = CSP.replace("script-src 'self';", "script-src 'self'{};".format("".join(" " + x for x in sources)), 1)
+    if key is not None:
+        if len(_page_csp) >= 8:
+            _page_csp.clear()
+        _page_csp[key] = csp
+    return csp
+
+
+def lock_message(app):
+    """The password lockout, with the time left; Touch ID / Face ID only when a passkey can unlock instead."""
+    left = app.auth.lock_left() or auth_mod.FAIL_WINDOW_S
+    alt = ", or use Touch ID / Face ID" if app.auth.passkeys_available() and app.auth.load_passkeys() else ""
+    return "Too many wrong passwords. Try again in {} min{}.".format(max(1, -(-left // 60)), alt), left
 
 
 class CountingReader:
@@ -349,6 +379,8 @@ def make_handler(app):
                 if path in ("/", "/index.html"):
                     return self.static("index.html", "text/html; charset=utf-8")
                 if path == "/read":
+                    if not app.auth.is_owner(self.login()):          # book files: the owner's devices only
+                        return self.error(403, "Only the owner's Tailscale login can read books here.")
                     return self.static("reader.html", "text/html; charset=utf-8", csp=READER_CSP)
                 if path in ICONS:
                     return self.static(ICONS[path][0], ICONS[path][1], cache="public, max-age=86400")
@@ -394,6 +426,8 @@ def make_handler(app):
                                                    kosync=app.auth.origin.rstrip("/") + "/kosync"))
                 m = re.fullmatch(r"/api/files/" + UUID, path)
                 if m:
+                    if not app.auth.is_owner(self.login()):          # reading apps download through /opds/files
+                        return self.error(403, "Only the owner's Tailscale login can download books here.")
                     return self.download(m.group(1))
                 m = SHA_RE.match(path)
                 if m:
@@ -413,7 +447,10 @@ def make_handler(app):
                 if etag in [t.strip() for t in self.headers.get("If-None-Match", "").split(",")]:
                     return self.send(200, b"", ctype, csp=csp, cache=cache or "no-cache", etag=etag)
                 with open(path, "rb") as fh:
-                    return self.send(200, fh.read(), ctype, csp=csp, cache=cache or "no-cache", etag=etag)
+                    data = fh.read()
+                if name == "index.html":
+                    csp = page_csp(data, etag)
+                return self.send(200, data, ctype, csp=csp, cache=cache or "no-cache", etag=etag)
             except OSError:
                 return self.error(404, name + " missing")
 
@@ -566,16 +603,24 @@ def make_handler(app):
             return self.send(200, {"document": doc, "timestamp": ts})
 
         def kosync_create(self):
+            """The one reading-app POST with no login headers. Only a JSON body (KOReader sync sends
+            application/json): a cross-site form cannot send that type without a preflight, which is never
+            answered. Only a try with the configured user name counts towards the reading-app lockout."""
             if not app.auth.is_owner(self.login()):
                 return self.send(403, {"message": "Only the owner's Tailscale login can use this."})
+            ctype = self.headers.get("Content-Type", "").split(";")[0].strip().lower()
+            if ctype != "application/json" and not (ctype.startswith("application/") and ctype.endswith("+json")):
+                return self.send(415, {"message": "Send the body as application/json."})
             try:
                 req = self.body()
             except (ValueError, writes.BadRequest):
                 return self.send(400, {"message": "Bad request"})
-            if app.reader.available() and not app.reader.locked_out() and \
-                    app.reader.check_create(req.get("username"), req.get("password")):
+            if app.reader.locked_out():
+                return self.send(429, {"message": "Too many failed logins. Try again in 10 minutes."})
+            if app.reader.available() and app.reader.check_create(req.get("username"), req.get("password")):
                 return self.send(201, {"username": app.reader.user})
-            app.reader.fail()
+            if app.reader.is_user(req.get("username")):
+                app.reader.fail()
             return self.send(402, {"message": "Registration is closed: use the reading-app login from the console."})
 
         def renew(self):
@@ -948,20 +993,26 @@ def make_handler(app):
 
         def unlock(self, req):
             """Five wrong passwords in ten minutes lock the password, not the passkeys (owner 2026-11-08)."""
-            if app.auth.locked_out():
-                return self.error(429, LOCKED)
             if not app.auth.password_available():
                 return self.error(503, "No password is set up for this console.")
-            if not app.auth.begin_try():
-                return self.error(429, LOCKED)
+            if app.auth.locked_out() or not app.auth.begin_try():
+                return self.locked()
             ok = False
             try:
                 ok = app.auth.check_password(req.get("password", ""))
             finally:
                 app.auth.end_try(ok)
             if not ok:
-                return self.error(401, "Wrong password.")
+                if app.auth.locked_out():
+                    return self.error(401, "Wrong password. " + lock_message(app)[0])
+                left = auth_mod.MAX_FAILS - app.auth.fails_in_window()
+                return self.error(401, "Wrong password." if left > auth_mod.MAX_FAILS - 3 else
+                                  "Wrong password ({} {} left).".format(left, "try" if left == 1 else "tries"))
             return self.start()
+
+        def locked(self):
+            msg, left = lock_message(app)
+            return self.send(429, {"error": msg, "retryAfter": left})
 
         def passkey_login(self, req):
             """Not held back by the password lockout, and a refusal does not count towards it: each try needs a

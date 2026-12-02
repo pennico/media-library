@@ -55,3 +55,36 @@ def test_lock_refuses_that_unlock_here(tmp_path):
     token, _ = a.start_session()
     a.end_session(token)
     assert a.session_until(token) is None
+
+
+def test_lock_ends_the_unlock_it_renews_everywhere_on_the_state_folder(tmp_path, monkeypatch):
+    pw = _pw(tmp_path)
+    a, other = _auth(pw, tmp_path), _auth(pw, tmp_path)          # two console processes, one state folder
+    t0 = 1_800_000_000.0
+    monkeypatch.setattr(auth_mod.time, "time", lambda: t0)
+    old, _ = a.start_session()
+    elsewhere, _ = a.start_session()                             # another unlock, from another device
+    assert other.session_until(old)                              # read before the Lock: nothing cached stays
+    monkeypatch.setattr(auth_mod.time, "time", lambda: t0 + 300)
+    new, _ = a.renew(old)
+    assert new != old and a.session_until(old) and a.session_until(new)
+    a.end_session(new)                                           # Lock, with the value the browser holds now
+    assert a.session_until(old) is None and a.session_until(new) is None and a.renew(old) is None
+    assert other.session_until(old) is None and other.session_until(new) is None
+    restarted = _auth(pw, tmp_path)
+    assert restarted.session_until(old) is None and restarted.session_until(new) is None
+    assert restarted.session_until(elsewhere) and other.session_until(elsewhere)
+
+
+def test_ended_unlocks_are_kept_until_their_cap(tmp_path, monkeypatch):
+    a = _auth(_pw(tmp_path), tmp_path)
+    t0 = 1_800_000_000.0
+    monkeypatch.setattr(auth_mod.time, "time", lambda: t0)
+    first, _ = a.start_session()
+    a.end_session(first)
+    monkeypatch.setattr(auth_mod.time, "time", lambda: t0 + auth_mod.MAX_UNLOCK_S + 10)
+    second, _ = a.start_session()
+    a.end_session(second)                                        # prunes what is past its cap
+    import json
+    kept = json.loads((tmp_path / "ended-unlocks.json").read_text())
+    assert len(kept) == 1 and min(kept.values()) > t0 + auth_mod.MAX_UNLOCK_S
