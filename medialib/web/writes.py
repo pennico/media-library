@@ -890,6 +890,28 @@ def retire_cwa_files(conn, edition_id):
     return len(rows)
 
 
+def set_growing(conn, login, edition_id, growing):
+    """Say that an edition's file is still being built, a part at a time with each build replacing the last (a
+    nightly read-along that holds the chapters read so far), or, with the last build, that it is whole (D101).
+    While it grows, a reading app's position at the end of the file moves the reading's progress but never
+    finishes the book (medialib.feeds.kosync). Its own write transaction as the owner (client
+    'console:<login>'), labelled and audited; call it on an idle connection or inside one_tx.
+    -> True when the flag changed, False when it was already so."""
+    if not isinstance(growing, bool):
+        raise BadRequest("growing must be true or false")
+    if isinstance(edition_id, bool) or not isinstance(edition_id, int):
+        raise BadRequest("edition_id must be an edition's id")
+    with tx(conn, login, reason="file still being built" if growing else "file complete"):
+        row = conn.execute("SELECT growing FROM catalog.edition WHERE id = %s AND deleted_at IS NULL FOR UPDATE",
+                           (edition_id,)).fetchone()
+        if not row:
+            raise LookupError("no such edition")
+        if row["growing"] == growing:
+            return False
+        conn.execute("UPDATE catalog.edition SET growing = %s WHERE id = %s", (growing, edition_id))
+    return True
+
+
 # ------------------------------------------------------------------- trash
 
 TRASH_DAYS = 30

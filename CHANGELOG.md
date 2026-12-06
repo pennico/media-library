@@ -4,6 +4,16 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+Migration 0039.
+
+- **A book whose file is still being built is not finished at the end of
+  the file** (D101): an edition can be marked as growing (a nightly
+  read-along build that holds the chapters read so far), and while it is, a
+  Readest position at 99 % or more moves the reading's progress but no
+  longer marks the book Read, dates the reading, or turns To read into
+  Read. The publishing tool sets the mark with
+  `medialib.web.writes.set_growing` and clears it with the last build.
+
 ## [1.1.1] - 2026-12-02
 
 Update with `deploy/update.sh v1.1.1`. No migration.

@@ -13,6 +13,7 @@ import uuid
 import zipfile
 from http.server import ThreadingHTTPServer
 
+import psycopg
 import pytest
 
 from conftest import add_entry, new_book, tx
@@ -52,7 +53,7 @@ def site(cfg, tmp_path_factory):
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     books = {}
     with db.connect(cfg) as conn:
-        for key in ("planned", "finished", "reread"):
+        for key in ("planned", "finished", "reread", "jump", "growing", "growing_planned"):
             title = "Readest {} {}".format(key, uuid.uuid4().hex[:6])
             with tx(conn, source="yamtrack", client="test"):
                 item, ed = new_book(conn, title)
@@ -202,6 +203,77 @@ def test_cwa_checksum_alias_and_owner_link(site):
     with db.connect(site["cfg"]) as conn:
         docs = {d["document"]: d for d in __import__("medialib.feeds.kosync", fromlist=["x"]).documents(conn)}
     assert docs[alias]["item"] == b["pid"] and docs[other]["item"] is None
+
+
+
+def test_to_read_and_straight_to_the_end_is_read(site):
+    put(site, "jump", 0.004)                          # opened, not read
+    put(site, "jump", 1.0)                            # read elsewhere, opened at the end here
+    status, rs = state(site, "jump")
+    assert status == "completed" and len(rs) == 1 and rs[0]["state"] == "completed" and rs[0]["ended_on"] is not None
+
+
+def finished_at(site, key):
+    with db.connect(site["cfg"]) as conn:
+        return conn.execute("SELECT finished_at FROM sync.kosync_position WHERE document = %s",
+                            (site["books"][key]["doc"],)).fetchone()["finished_at"]
+
+
+def test_growing_edition_end_is_progress_until_it_is_whole(site):
+    b = site["books"]["growing"]
+    with db.connect(site["cfg"]) as conn:
+        assert writes.set_growing(conn, "tool", b["edition"], True) is True
+        assert writes.set_growing(conn, "tool", b["edition"], True) is False      # already so: nothing written
+    put(site, "growing", 0.30)
+    assert state(site, "growing")[0] == "in_progress"
+    put(site, "growing", 0.995)                       # the end of this build, not of the book
+    status, rs = state(site, "growing")
+    assert status == "in_progress" and len(rs) == 1 and rs[0]["state"] == "in_progress"
+    assert float(rs[0]["progress_pct"]) == 99.5 and rs[0]["progress_pages"] == 199 and rs[0]["ended_on"] is None
+    assert finished_at(site, "growing") is None
+    put(site, "growing", 1.0)                         # under a point further: progress stays
+    status, rs = state(site, "growing")
+    assert status == "in_progress" and rs[0]["state"] == "in_progress" and float(rs[0]["progress_pct"]) == 99.5
+    assert finished_at(site, "growing") is None
+    with db.connect(site["cfg"]) as conn:
+        assert writes.set_growing(conn, "tool", b["edition"], False) is True     # the last build: whole
+    put(site, "growing", 1.0)
+    status, rs = state(site, "growing")
+    assert status == "completed" and rs[0]["state"] == "completed" and rs[0]["ended_on"] is not None
+    assert finished_at(site, "growing") is not None
+
+
+def test_growing_edition_to_read_and_at_the_end_starts_reading(site):
+    b = site["books"]["growing_planned"]
+    with db.connect(site["cfg"]) as conn:
+        writes.set_growing(conn, "tool", b["edition"], True)
+    put(site, "growing_planned", 0.004)
+    put(site, "growing_planned", 1.0)                 # would be Read straight away on a whole file
+    status, rs = state(site, "growing_planned")
+    assert status == "in_progress" and len(rs) == 1 and rs[0]["state"] == "in_progress"
+    assert float(rs[0]["progress_pct"]) == 100.0 and rs[0]["ended_on"] is None
+
+
+def test_set_growing_is_the_owners_labelled_and_audited(site):
+    b = site["books"]["growing_planned"]
+    with db.connect(site["cfg"]) as conn:
+        with pytest.raises(writes.BadRequest):
+            writes.set_growing(conn, "tool", b["edition"], "yes")
+        with pytest.raises(writes.BadRequest):
+            writes.set_growing(conn, "tool", str(b["edition"]), True)
+        with pytest.raises(LookupError):
+            writes.set_growing(conn, "tool", -1, True)
+        row = conn.execute("SELECT growing, provenance -> 'growing' AS label FROM catalog.edition WHERE id = %s",
+                           (b["edition"],)).fetchone()
+        assert row["growing"] is True and row["label"]["src"] == "owner"
+        a = conn.execute("SELECT source, client, reason, new_values FROM audit.change WHERE table_name = 'catalog.edition'"
+                         " AND row_key = jsonb_build_object('id', %s::bigint) ORDER BY id DESC LIMIT 1",
+                         (b["edition"],)).fetchone()
+        assert a["source"] == "owner" and a["client"] == "console:tool" and a["reason"] == "file still being built"
+        assert a["new_values"]["growing"] is True
+        with pytest.raises(psycopg.Error, match="set by the owner"):              # an automated source may not undo it
+            with tx(conn, source="cwa", client="test"):
+                conn.execute("UPDATE catalog.edition SET growing = false WHERE id = %s", (b["edition"],))
 
 
 # -------------------------------------------------------------------- OPDS

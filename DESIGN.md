@@ -326,6 +326,7 @@ Movies/series are schema only for now (no rows in Yamtrack). TMDB fills them lat
 | format | code | FK `edition_format`: `ebook`, `paperback`, `hardcover`, `audiobook`, `unknown` |
 | description | text | publisher blurb (CWA comments, Open Library) |
 | is_primary | boolean | partial UNIQUE `(work_id) WHERE is_primary AND deleted_at IS NULL`: the edition whose title, cover and metadata represent the work ("Yamtrack's chosen edition") |
+| growing | boolean | NOT NULL DEFAULT false: its file is still being built a part at a time, so the end of the file is not the end of the book (§13.1, D101; 0039) |
 | provenance, timestamps, deleted_at | | |
 
 A deferred constraint trigger checks that every live book has **exactly one**
@@ -1213,6 +1214,15 @@ them.
   are the owner's own reading, so they are written as the owner (client
   `kosync:<device>`) and audited; the position table itself is device state
   and not audited.
+- **A file still being built (D101).** An edition whose file grows a part at
+  a time, each build replacing the last (a nightly read-along that holds the
+  chapters read so far), has `edition.growing` set. While it is set, 99 % or
+  more is only progress: the open reading's progress follows, To read still
+  becomes Reading, but nothing finishes the book and the end is not stamped
+  as seen. The tool that publishes the builds sets it with
+  `writes.set_growing(conn, login, edition_id, True)` and clears it with the
+  last build (as the owner, client `console:<login>`, audited); from then on
+  the end finishes the book as usual.
 - **Files (D35).** The catalog lists books with a file in the store.
   `medialib adopt-files SNAPSHOT` copies the imported CWA files there
   (verified by sha256; locked books skipped), and a re-import keeps them there.

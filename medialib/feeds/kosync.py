@@ -14,6 +14,11 @@ also moves the reading along, as the CWA -> Yamtrack job did:
   re-read;
 - in between: the open reading's progress (and pages) follows.
 
+An edition whose file is still being built (``edition.growing``, D101: a
+build that holds the chapters read so far and is replaced by a longer one)
+has its end at every build: there 99 % or more is only progress, and never
+finishes the book or stamps the end as seen.
+
 These changes are the owner's own reading, so they are written as the owner
 (client ``kosync:<device>``) and audited like any console edit.
 """
@@ -56,9 +61,9 @@ def clean(body):
 
 
 def book_for(conn, doc):
-    """{edition_id, item_id, pages, title} for a document id, or None."""
+    """{edition_id, item_id, pages, growing, title} for a document id, or None."""
     return conn.execute("""
-        SELECT e.id AS edition_id, e.work_id AS item_id, e.pages, i.title
+        SELECT e.id AS edition_id, e.work_id AS item_id, e.pages, e.growing, i.title
           FROM (SELECT edition_id FROM catalog.edition_file WHERE kosync_md5 = %(d)s AND deleted_at IS NULL
                 UNION ALL
                 SELECT edition_id FROM catalog.document_alias WHERE document = %(d)s) d
@@ -117,7 +122,7 @@ def advance(conn, book, pct, prev, device, today):
                               " AND state IN ('in_progress', 'paused') AND deleted_at IS NULL", (item,)).fetchone()
         pct100 = round(pct * 100, 2)
         pages = round(pct * book["pages"]) if book["pages"] else None
-        if pct >= FINISHED:
+        if pct >= FINISHED and not book.get("growing"):      # the end of a growing file is not the book's (D101)
             if not seen_end:
                 conn.execute("UPDATE sync.kosync_position SET finished_at = now() WHERE document IN"
                              " (SELECT kosync_md5 FROM catalog.edition_file WHERE edition_id = %s"
