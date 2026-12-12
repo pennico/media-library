@@ -196,14 +196,14 @@ def test_no_healthchecks_file_means_no_ping(tmp_path, server):
 
 def test_the_health_log_is_appended_and_rotated_above_1_mb(inst, server):
     server.answers["/api/health"] = checks()
-    log = inst.dir / "backups" / "health.log"
+    log = inst.dir / "logs" / "health.log"
     log.write_text("old line\n" * 120000)                          # > 1 MB
     cmd = 'bash "{}" health >> "{}" 2>&1'.format(inst.ops / "backup-alert.sh", log)
     for _ in range(2):
         subprocess.run(["bash", "-c", cmd], env={
             "PATH": "{}:/usr/bin:/bin".format(inst.bin), "STUB_DIR": str(inst.stub), "STUB_INST": str(inst.dir),
             "ALERTS_FILE": str(inst.alerts_file)}, check=False, timeout=60)
-    old = (inst.dir / "backups" / "health.log.1").read_text()
+    old = (inst.dir / "logs" / "health.log.1").read_text()
     assert old.startswith("old line") and "every check passes" not in old
     new = log.read_text()
     assert new.count("every check passes") == 2 and "old line" not in new

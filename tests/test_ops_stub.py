@@ -84,7 +84,7 @@ class Install:
         self.dir = tmp_path / "inst"
         self.ops = self.dir / "app" / "ops"
         shutil.copytree(os.path.join(ROOT, "ops"), self.ops)
-        for sub in ("backups/dumps", "backups/base", "wal-archive", "state", "secrets"):
+        for sub in ("backups/dumps", "backups/base", "wal-archive", "state", "secrets", "logs"):
             (self.dir / sub).mkdir(parents=True)
         self.stub = tmp_path / "stub"
         self.stub.mkdir()

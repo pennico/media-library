@@ -18,7 +18,7 @@ cd "$BASE"
 TAG=$(git -C src describe --tags --abbrev=0)   # the latest release, e.g. v1.1.0
 mkdir app && git -C src archive "$TAG" | tar -x -C app && echo "$TAG" > app/REVISION
 install -d -m 700 secrets state state/no-passkeys
-install -d -m 750 media out
+install -d -m 750 media out logs   # logs/: the cron jobs' output; mount it into no container
 # written by the postgres user (uid 999) inside medialib-db; your group may read
 sudo install -d -o 999 -g 999 -m 700 wal-archive
 sudo install -d -o 999 -g "$(id -g)" -m 2770 backups backups/dumps backups/base backups/pre-update
@@ -151,7 +151,7 @@ targets can't be read. Then:
 ```bash
 app/ops/joplin-sync.sh --dry-run        # what it would do
 ( crontab -l 2>/dev/null
-  echo "12 * * * * flock -n /tmp/medialib-joplin.lock $BASE/app/ops/joplin-sync.sh > $BASE/out/joplin.log 2>&1"
+  echo "12 * * * * flock -n /tmp/medialib-joplin.lock $BASE/app/ops/joplin-sync.sh > $BASE/logs/joplin.log 2>&1"
 ) | crontab -
 ```
 
@@ -164,7 +164,7 @@ Deleted books stay in the Trash 30 days. Add the daily purge:
 
 ```bash
 ( crontab -l 2>/dev/null
-  echo "40 3 * * * cd $BASE && flock -n /tmp/medialib-purge.lock docker compose exec -T app python -m medialib purge-trash --apply > $BASE/out/purge.log 2>&1"
+  echo "40 3 * * * cd $BASE && flock -n /tmp/medialib-purge.lock docker compose exec -T app python -m medialib purge-trash --apply > $BASE/logs/purge.log 2>&1"
 ) | crontab -
 ```
 
@@ -212,7 +212,7 @@ docker compose $C build joplin
 docker compose $C run --rm -T joplin status        # the target's shared settings; syncs nothing
 app/ops/joplin-lists.sh --dry-run                  # first sync (all notes, no attachments), then what it would do
 ( crontab -l 2>/dev/null
-  echo "42 * * * * flock -n /tmp/medialib-lists.lock $BASE/app/ops/joplin-lists.sh > $BASE/out/joplin-lists.log 2>&1"
+  echo "42 * * * * flock -n /tmp/medialib-lists.lock $BASE/app/ops/joplin-lists.sh > $BASE/logs/joplin-lists.log 2>&1"
 ) | crontab -
 ```
 
@@ -248,17 +248,20 @@ The client never fights your devices:
 ```bash
 OPS=$BASE/app/ops
 ( crontab -l 2>/dev/null
-  echo "5 3,9,15,21 * * * flock -n /tmp/medialib-dump.lock $OPS/backup-dump.sh >> $BASE/backups/dump.log 2>&1"
-  echo "50 2 * * * flock -n /tmp/medialib-base.lock $OPS/backup-base.sh >> $BASE/backups/base.log 2>&1"
-  echo "0 4 * * 0 flock -n /tmp/medialib-restore.lock $OPS/restore-test.sh >> $BASE/backups/restore-test.log 2>&1"
-  echo "0 * * * * flock -n /tmp/medialib-health.lock $OPS/backup-alert.sh health >> $BASE/backups/health.log 2>&1"
+  echo "5 3,9,15,21 * * * flock -n /tmp/medialib-dump.lock $OPS/backup-dump.sh >> $BASE/logs/dump.log 2>&1"
+  echo "50 2 * * * flock -n /tmp/medialib-base.lock $OPS/backup-base.sh >> $BASE/logs/base.log 2>&1"
+  echo "0 4 * * 0 flock -n /tmp/medialib-restore.lock $OPS/restore-test.sh >> $BASE/logs/restore-test.log 2>&1"
+  echo "0 * * * * flock -n /tmp/medialib-health.lock $OPS/backup-alert.sh health >> $BASE/logs/health.log 2>&1"
 ) | crontab -
 $OPS/backup-dump.sh && $OPS/backup-base.sh && $OPS/restore-test.sh
 curl -s http://127.0.0.1:8099/api/health
 ```
 
 The logs grow by each run; above 1 MB a log moves to `<name>.log.1` (one old
-copy is kept). The restore test needs `python3` on the host.
+copy is kept). Every cron line writes into `logs/`, which no container mounts:
+cron runs as you, and a log in a folder a container can write (`backups/` is
+the database's, `out/` the `tools` service's) could be swapped for a link to
+any file you can write. The restore test needs `python3` on the host.
 
 **Alerts.** Nobody reads cron's output, so every job alerts when it fails,
 through `ops/backup-alert.sh`:
@@ -381,7 +384,9 @@ What it does, in order:
 4. Keeps the installed code as `app.prev/` (the one before is removed) and
    moves `app.new/` to `app/`.
 5. Installs the release's `deploy/docker-compose.yml` when it changed; the
-   old one stays as `docker-compose.yml.prev`.
+   old one stays as `docker-compose.yml.prev`. Then `docker compose up -d
+   --wait db`: a new database image or setting recreates `medialib-db` (a few
+   seconds down, after the dump); otherwise nothing happens.
 6. Builds, runs `migrate`, starts the console, and waits for `/healthz` to
    report the new revision (`HEALTHZ_URL`, default
    `http://127.0.0.1:8099/healthz`; `HEALTHZ_WAIT`, default 120 s). If it
@@ -435,6 +440,22 @@ Notes per version:
   people purge). Run `migrate` before the next daily `purge-trash`: it calls
   0038's functions. Rebuild the joplin image if you use the lists. Several of
   these migrations can't be undone by older code: see Rollback.
+- To the release after 1.1.1: migration 0039; `medialib-db` moves to
+  PostgreSQL 18.7 with its new log prefix (the update recreates it). The cron
+  jobs log into `logs/` (step 7) instead of `backups/` and `out/`: create it,
+  keep the old logs, and point the cron lines there:
+
+  ```bash
+  cd "$BASE" && install -d -m 750 logs && crontab -l > crontab.before-logs
+  for f in backups/dump backups/base backups/restore-test backups/health out/purge out/joplin out/joplin-lists; do
+    for g in "$f.log" "$f.log.1"; do   # regular files only: never follow a link
+      if [ -f "$g" ] && [ ! -L "$g" ]; then mv "$g" "logs/${g#*/}"; fi
+    done
+  done
+  sed -E "s#$BASE/(backups|out)/(dump|base|restore-test|health|purge|joplin|joplin-lists)\.log#$BASE/logs/\2.log#g" \
+    crontab.before-logs | crontab -
+  crontab -l | grep -c "$BASE/logs/"   # one per job you run
+  ```
 
 ## Rollback
 

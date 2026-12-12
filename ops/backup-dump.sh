@@ -28,7 +28,7 @@ on_exit() {
   local rc=$?
   [ "$rc" -ne 0 ] || return 0
   alert fail dump "media-library: the database dump failed" \
-    "backup-dump.sh${opt} stopped with exit $rc at $(date '+%F %T'); its output is in backups/dump.log (or the update's). The dumps made before stay in backups/dumps/."
+    "backup-dump.sh${opt} stopped with exit $rc at $(date '+%F %T'); its output is in logs/dump.log (or the update's). The dumps made before stay in backups/dumps/."
   [ "$mode" = pre-update ] || hc HC_PING_DUMP fail
 }
 opt=; [ "$mode" = normal ] || opt=" --pre-update"

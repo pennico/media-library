@@ -19,6 +19,10 @@ Migration 0039.
   the role, the database and the program, and every `medialib` command
   connects as `medialib-<command>` (the console as `medialib-console`, the
   backup jobs as `medialib-dump`, `medialib-base`, `medialib-restore-test`).
+- **Cron logs move to `logs/`** (D104), a folder no container mounts, out of
+  `backups/` (the database container's) and `out/` (the `tools`
+  service's). The rotation and the alert texts follow. An existing install
+  changes its crontab once: docs/INSTALL.md, Update, notes per version.
 - **A book whose file is still being built is not finished at the end of
   the file** (D101): an edition can be marked as growing (a nightly
   read-along build that holds the chapters read so far), and while it is, a

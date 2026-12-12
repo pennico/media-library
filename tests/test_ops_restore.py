@@ -149,7 +149,7 @@ def test_no_completed_base_backup(inst, server):
     assert run(inst).returncode == 1
     assert result(inst)["error"] == "no base backup yet"
     assert inst.alerts()[0][3:] == ["media-library: the restore test failed",
-                                    "no base backup yet; details in backups/restore-test.log"]
+                                    "no base backup yet; details in logs/restore-test.log"]
     assert server.hc("restore") == ["start", "fail"]
 
 

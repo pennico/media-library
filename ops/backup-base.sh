@@ -20,7 +20,7 @@ on_exit() {
   local rc=$?
   [ "$rc" -ne 0 ] || return 0
   alert fail base "media-library: the base backup failed" \
-    "backup-base.sh stopped with exit $rc at $(date '+%F %T'); its output is in backups/base.log. Point-in-time recovery starts from the last good base backup until a run succeeds."
+    "backup-base.sh stopped with exit $rc at $(date '+%F %T'); its output is in logs/base.log. Point-in-time recovery starts from the last good base backup until a run succeeds."
   hc HC_PING_BASE fail
 }
 trap on_exit EXIT

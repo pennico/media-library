@@ -774,8 +774,8 @@ success or fail) named in `secrets/healthchecks.env` (`HC_PING_DUMP`,
 `HC_PING_BASE`, `HC_PING_RESTORE`, `HC_PING_HEALTH`), so a job that does not
 run at all is noticed too; a pre-update dump does not ping. Neither an alert
 nor a ping ever fails the job. Cron appends each job's output to
-`backups/<job>.log`; above 1 MB it moves to `<job>.log.1` (one old copy is
-kept).
+`logs/<job>.log`, a folder of the install user that no container mounts
+(D104); above 1 MB it moves to `<job>.log.1` (one old copy is kept).
 
 ### 5.6 Tested restore
 

@@ -58,7 +58,7 @@ on_exit() {
   fi
   cleanup
   if [ "$rc" -ne 0 ]; then
-    alert fail restore-test "media-library: the restore test failed" "${why:-exit $rc}; details in backups/restore-test.log"
+    alert fail restore-test "media-library: the restore test failed" "${why:-exit $rc}; details in logs/restore-test.log"
     hc HC_PING_RESTORE fail
   fi
   exit "$rc"

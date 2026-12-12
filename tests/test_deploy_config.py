@@ -62,3 +62,16 @@ def test_the_database_sees_the_application_name(cfg):
     named = dataclasses.replace(cfg, app_name=cli.app_name("check"))
     with db.connect(named) as conn:
         assert conn.execute("SELECT current_setting('application_name') AS a").fetchone()["a"] == "medialib-check"
+
+
+def test_every_cron_line_logs_into_a_folder_no_container_mounts():
+    install = read("docs/INSTALL.md")
+    cron = [line for line in install.splitlines() if re.match(r'\s*echo "[0-9*]', line)]
+    assert len(cron) == 7
+    for line in cron:
+        target = re.search(r">>? (\S+) 2>&1\"$", line)
+        assert target and re.fullmatch(r"\$BASE/logs/[a-z-]+\.log", target.group(1)), line
+    for compose in ("deploy/docker-compose.yml", "deploy/joplin/compose.yml"):
+        mounts = re.findall(r"^\s+- (\S+):/", read(compose), re.M)
+        assert mounts and not [m for m in mounts if m.rstrip("/") in ("./logs", ".", "./")], (compose, mounts)
+    assert "local f=$BASE/logs/$1.log" in read("ops/lib.sh")

@@ -4,7 +4,7 @@
 #   BASE   the install folder: MEDIALIB_DIR, else two levels up from here
 #   env_val KEY [FILE]   a value from <install dir>/.env (or FILE); empty when it is not there
 #   hc KEY [start|fail]  a healthchecks ping to the URL KEY names in secrets/healthchecks.env
-#   rotate_log NAME      backups/NAME.log above 1 MB becomes NAME.log.1 (one old copy is kept)
+#   rotate_log NAME      logs/NAME.log above 1 MB becomes NAME.log.1 (one old copy is kept)
 #   alert ...            ops/backup-alert.sh with the same arguments; never fails
 # shellcheck shell=bash
 OPS=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -28,10 +28,11 @@ hc() {
   return 0
 }
 
-# Cron appends each job's output to backups/<job>.log. Above 1 MB the log moves to <job>.log.1 (the one before is
-# dropped), and this run's output goes on in a new <job>.log.
+# Cron appends each job's output to logs/<job>.log: a folder of the install user that no container mounts, so no
+# container can put a link where cron writes (backups/ is the database container's). Above 1 MB the log moves to
+# <job>.log.1 (the one before is dropped), and this run's output goes on in a new <job>.log.
 rotate_log() {
-  local f=$BASE/backups/$1.log size
+  local f=$BASE/logs/$1.log size
   [ -f "$f" ] || return 0
   size=$(wc -c < "$f" 2>/dev/null) || return 0
   [ "$size" -gt 1048576 ] || return 0
