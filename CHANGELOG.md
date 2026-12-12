@@ -23,8 +23,9 @@ Migration 0039.
   `backups/` (the database container's) and `out/` (the `tools`
   service's). The rotation and the alert texts follow, and the restore
   test writes `backups/restore-test.json` through a new temp file renamed
-  over it, never through a link. An existing install changes its crontab
-  once: docs/INSTALL.md, Update, notes per version.
+  over it, never through a link; the alerts' day memos move from
+  `state/backup-alerts/` to `logs/alert-memos/` (at most one alert told
+  twice). An existing install changes its crontab once: docs/INSTALL.md, Update, notes per version.
 - A password that can't be encoded (a lone surrogate) and passkey client
   data that is not a JSON object are refused as ordinary failures (logged,
   and the password one counts), instead of dropping the connection.

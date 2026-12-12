@@ -15,12 +15,13 @@
 #   ALERT_COMMAND  a command line that gets the title and the body as its last two arguments (e.g. a notifier).
 #                  Empty or unset: the alert is only printed to the job's log.
 #   HEALTH_URL     default http://127.0.0.1:8099/api/health
-# The day of the last alert is kept in <install dir>/state/backup-alerts/KIND. Titles name the check only, never a
+# The day of the last alert is kept in <install dir>/logs/alert-memos/KIND (logs/: no container mounts it, so no
+# container can put a link where this job writes; state/ is the console's). Titles name the check only, never a
 # value from a secret. fail and ok always exit 0, so they never fail the script that calls them.
 set -uo pipefail
 # shellcheck source=ops/lib.sh
 . "$(dirname "$0")/lib.sh"
-MEMOS=$BASE/state/backup-alerts
+MEMOS=$BASE/logs/alert-memos
 
 send() {        # TITLE BODY: through ALERT_COMMAND, or into the log only
   local cmd

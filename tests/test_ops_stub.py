@@ -138,7 +138,7 @@ class Install:
         return [json.loads(x) for x in p.read_text().splitlines()] if p.exists() else []
 
     def memo(self, kind):
-        p = self.dir / "state" / "backup-alerts" / kind
+        p = self.dir / "logs" / "alert-memos" / kind
         return p.read_text().strip() if p.exists() else None
 
 

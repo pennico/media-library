@@ -75,3 +75,4 @@ def test_every_cron_line_logs_into_a_folder_no_container_mounts():
         mounts = re.findall(r"^\s+- (\S+):/", read(compose), re.M)
         assert mounts and not [m for m in mounts if m.rstrip("/") in ("./logs", ".", "./")], (compose, mounts)
     assert "local f=$BASE/logs/$1.log" in read("ops/lib.sh")
+    assert "\nMEMOS=$BASE/logs/alert-memos\n" in read("ops/backup-alert.sh")          # not state/: the console's

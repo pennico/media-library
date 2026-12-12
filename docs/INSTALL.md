@@ -456,10 +456,11 @@ Notes per version:
       if [ -f "$g" ] && [ ! -L "$g" ]; then mv "$g" "logs/${g#*/}"; fi
     done
   done
-  find logs -mindepth 1 -maxdepth 1 \( ! -type f -o ! -user "$(id -un)" \) -print -delete   # swapped while moving: look into it
+  find logs -mindepth 1 -maxdepth 1 \( -type l -o ! -user "$(id -un)" \) -print -delete   # swapped while moving: look into it
   sed -E "s#$BASE/(backups|out)/(dump|base|restore-test|health|purge|joplin|joplin-lists)\.log#$BASE/logs/\2.log#g" \
     crontab.before-logs | crontab -
   crontab -l | grep -c "$BASE/logs/"   # one per job you run
+  rm -rf state/backup-alerts           # the alerts' day memos are in logs/alert-memos/ now
   ```
 
 ## Rollback

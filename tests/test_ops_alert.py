@@ -81,7 +81,7 @@ def test_at_most_one_alert_per_check_and_day_then_again_the_next_day(inst, serve
     health(inst, server, checks(**{name: detail, "WAL archiving": "x; the last attempt failed"}))
     assert [a[3] for a in inst.alerts()] == ["media-library: logical dump < 7 h failing",
                                             "media-library: WAL archiving failing"]
-    (inst.dir / "state" / "backup-alerts" / ("health-" + slug)).write_text(yesterday() + "\n")
+    (inst.dir / "logs" / "alert-memos" / ("health-" + slug)).write_text(yesterday() + "\n")
     health(inst, server, checks(**{name: detail}))
     assert [a[3] for a in inst.alerts()].count("media-library: logical dump < 7 h failing") == 2
 
@@ -106,7 +106,7 @@ def test_a_flapping_check_is_told_once_a_day(inst, server):
     assert [a[3] for a in inst.alerts()] == ["media-library: restore test ok and < 8 days failing",
                                             "media-library: restore test ok and < 8 days passes again"]
     # the next day it is told again, and an ok of an earlier day is forgotten
-    (inst.dir / "state" / "backup-alerts" / ("health-" + slug)).write_text(yesterday() + " ok\n")
+    (inst.dir / "logs" / "alert-memos" / ("health-" + slug)).write_text(yesterday() + " ok\n")
     health(inst, server, checks())
     assert inst.memo("health-" + slug) is None
     health(inst, server, checks(**{name: detail}))
