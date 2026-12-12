@@ -556,6 +556,48 @@ def test_a_passkey_unlocks_during_a_password_lockout(cfg, tmp_path):
         app.close()
 
 
+def test_passkey_logins_are_logged_without_the_signature(cfg, tmp_path, capsys):
+    from cryptography.hazmat.primitives.asymmetric import ec
+    key = ec.generate_private_key(ec.SECP256R1())
+    nums = key.public_key().public_numbers()
+    cred = _b64u(b"fixture-credential")
+    (tmp_path / "pk.json").write_text(json.dumps([{"id": cred, "name": "Test laptop", "x": "{:064x}".format(nums.x),
+                                                   "y": "{:064x}".format(nums.y), "sign_count": 0}]))
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    origin = "http://127.0.0.1:{}".format(port)
+    app = server.App(cfg, owner_login=OWNER, origin=origin, password_file=None,
+                     passkeys_file=str(tmp_path / "pk.json"), state_dir=str(tmp_path / "state"), cookie_secure=False)
+    httpd = server.Server(("127.0.0.1", port), server.make_handler(app))
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        c = Client({"base": origin + "/", "origin": origin})
+        capsys.readouterr()
+        bad = _assertion(key, cred, _b64u(b"not-a-challenge"), origin, "127.0.0.1", 1)
+        assert c.call("POST", "api/passkey/login", bad)[0] == 401
+        real = app.auth.login_passkey
+        app.auth.login_passkey = lambda req: {}["clientDataJSON-from-the-request"]      # a KeyError: not echoed
+        try:
+            assert c.call("POST", "api/passkey/login", {"id": cred})[0] == 401
+        finally:
+            app.auth.login_passkey = real
+        opts = c.call("POST", "api/passkey/options")[1]["publicKey"]
+        good = _assertion(key, cred, opts["challenge"], origin, "127.0.0.1", 3)
+        assert c.call("POST", "api/passkey/login", good)[0] == 200
+        assert c.call("POST", "api/unlock", {"password": PASSWORD})[0] == 503
+        err = capsys.readouterr().err
+        lines = [line.split(" ", 1)[1] for line in err.splitlines() if " auth " in line]
+        assert lines[0] == "auth passkey fail login={} peer=127.0.0.1 why=unknown-or-expired-challenge".format(OWNER)
+        assert lines[1:] == ["auth passkey fail login={} peer=127.0.0.1 why=malformed-request".format(OWNER),
+                             "auth passkey ok login={} peer=127.0.0.1 key=Test?laptop".format(OWNER),
+                             "auth unlock refused login={} peer=127.0.0.1 why=no-password-set".format(OWNER)]
+        assert good["signature"] not in err and bad["signature"] not in err and "from-the-request" not in err
+    finally:
+        httpd.shutdown()
+        app.close()
+
+
 def test_parallel_wrong_passwords_check_at_most_five(cfg, tmp_path):
     a = auth_mod.Auth(OWNER, "http://127.0.0.1", None, None, None)
     assert all(a.begin_try() for _ in range(auth_mod.MAX_FAILS))

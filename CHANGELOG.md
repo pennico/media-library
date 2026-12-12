@@ -6,6 +6,10 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 Migration 0039.
 
+- **A login trail** (D102): every unlock, passkey login and Lock writes one
+  line to the console's log (`docker logs medialib-app`) with the result,
+  the Tailscale login and the peer address; never a password, signature or
+  cookie (SECURITY.md).
 - **A book whose file is still being built is not finished at the end of
   the file** (D101): an edition can be marked as growing (a nightly
   read-along build that holds the chapters read so far), and while it is, a

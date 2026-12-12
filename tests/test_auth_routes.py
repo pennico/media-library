@@ -217,6 +217,57 @@ def test_lockout_says_how_long_and_mentions_passkeys_only_when_there_are_some(fr
         os.remove(site["tmp"] / "passkeys.json")
 
 
+# ------------------------------------------------------- the login trail (stderr)
+
+def auth_lines(capsys):
+    return [line.split(" ", 1)[1] for line in capsys.readouterr().err.splitlines() if " auth " in line]
+
+
+def test_unlock_and_lock_write_one_line_each_without_the_password(fresh, capsys):
+    site = fresh
+    capsys.readouterr()
+    assert call(site, "POST", "api/unlock", {"password": "wrong guess"})[0] == 401
+    token, _ = unlock(site)
+    assert call(site, "POST", "api/lock", cookie=token)[0] == 200
+    assert call(site, "POST", "api/lock")[0] == 200                                 # nothing to lock
+    out = auth_lines(capsys)
+    assert out == ["auth unlock fail login={} peer=127.0.0.1 fails=1".format(OWNER),
+                   "auth unlock ok login={} peer=127.0.0.1 via=password".format(OWNER),
+                   "auth lock ok login={} peer=127.0.0.1".format(OWNER),
+                   "auth lock no-unlock login={} peer=127.0.0.1".format(OWNER)]
+    text = "\n".join(out)
+    assert "wrong guess" not in text and PASSWORD not in text and token not in text
+
+
+def test_a_locked_out_unlock_and_refused_callers_are_logged(fresh, capsys):
+    site = fresh
+    for _ in range(auth_mod.MAX_FAILS):
+        call(site, "POST", "api/unlock", {"password": "wrong"})
+    capsys.readouterr()
+    assert call(site, "POST", "api/unlock", {"password": PASSWORD})[0] == 429
+    assert call(site, "POST", "api/unlock", {"password": PASSWORD}, login="someone@else.test")[0] == 403
+    assert call(site, "POST", "api/passkey/login", {}, login=None)[0] == 403
+    assert call(site, "POST", "api/lock", Origin="https://elsewhere.example")[0] == 403
+    assert call(site, "POST", "api/unlock", {"password": PASSWORD}, X_Console_Action=None)[0] == 403
+    assert call(site, "PATCH", "api/items/" + site["item"], {"entry": {"rating": 1}}, login=None)[0] == 403
+    assert auth_lines(capsys) == [
+        "auth unlock refused login={} peer=127.0.0.1 why=locked-out".format(OWNER),
+        "auth unlock refused login=someone@else.test peer=127.0.0.1 why=not-owner",
+        "auth passkey refused login=- peer=127.0.0.1 why=not-owner",
+        "auth lock refused login={} peer=127.0.0.1 why=cross-origin".format(OWNER),
+        "auth unlock refused login={} peer=127.0.0.1 why=no-action-header".format(OWNER)]   # not other writes
+
+
+def test_a_forged_header_cannot_add_a_line_or_a_field(fresh, capsys):
+    site = fresh
+    capsys.readouterr()
+    call(site, "POST", "api/unlock", {"password": "wrong"}, login="x via=password ok")
+    out = auth_lines(capsys)
+    assert out == ["auth unlock refused login=x?via=password?ok peer=127.0.0.1 why=not-owner"]
+    assert server.log_field("a\nb\r c\x00" + "z" * 100) == "a?b??c?" + "z" * 73
+    assert server.log_field("") == "-" and server.log_field(None) == "-"
+
+
 # ------------------------------------------------------- console CSP
 
 class Scripts(HTMLParser):

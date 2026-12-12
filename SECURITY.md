@@ -40,7 +40,8 @@ host-network containers all arrive from the same address and still count.
 Keep the host itself trusted only with what you would let act as the owner.
 A wrong entry stops the start, so a typo can't open or close access
 unnoticed; a right entry that is not Serve's address locks the owner out of
-writes, so look it up first (the console keeps no access log:
+writes, so look it up first (the console keeps no access log, only the
+login trail below:
 `docker inspect medialib-app --format '{{range .NetworkSettings.Networks}}{{.Gateway}} {{end}}'` lists the gateways; a host-side connection comes from one of them).
 Unset, every peer that reaches the port counts. The Joplin client
 (`deploy/joplin`) is on a network of its own and can't reach the app.
@@ -87,6 +88,18 @@ within those 12 hours. A restart does not lock.
 - **Lockout.** Five wrong passwords in 10 minutes block the password for 10
   minutes. A passkey still unlocks during a password lockout, and a refused
   passkey does not count towards it.
+- **The login trail.** Every unlock, passkey login and Lock writes one line
+  to the app's stderr (the container log, `docker logs medialib-app`): UTC
+  time, `auth`, what (`unlock`, `passkey`, `lock`), the result (`ok`, `fail`,
+  `refused` with a reason such as `locked-out` or `not-owner`, or
+  `no-unlock`), the Tailscale login the console trusted (`-` when none) and
+  the peer address, for example
+  `2026-01-01T10:00:00Z auth unlock fail login=owner@example.test peer=192.0.2.1 fails=2`.
+  Never the password, the passkey's signature or the cookie; values from the
+  request are cut to printable characters without spaces, so a header can't
+  add a line or a field. Data changes are in the audit log; nothing else of a
+  request is logged. Container logs go when the container is recreated: keep
+  them elsewhere if you need them longer.
 
 **Reading apps** (`/opds`, `/kosync`) can't unlock, so they use their own
 login: a user name and a generated password in a file, never the console

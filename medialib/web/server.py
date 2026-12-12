@@ -121,6 +121,32 @@ def lock_message(app):
     return "Too many wrong passwords. Try again in {} min{}.".format(max(1, -(-left // 60)), alt), left
 
 
+AUTH_ROUTES = {"/api/unlock": "unlock", "/api/passkey/login": "passkey", "/api/lock": "lock"}   # logged (auth_log)
+_LOG_UNSAFE = re.compile(r"[^\x21-\x7e]")
+
+
+def log_field(value, limit=80):
+    """A value from a request as one token of a log line: printable ASCII without spaces, at most `limit` chars;
+    anything else becomes '?', so a header can't start a second line or pose as another field. Empty: '-'."""
+    value = _LOG_UNSAFE.sub("?", str(value or ""))[:limit]
+    return value or "-"
+
+
+def auth_log(event, result, login, peer, **extra):
+    """One stderr line per unlock, passkey login and lock (the container log is the console's login trail): what,
+    the result, the Tailscale login the console trusted (or '-') and the peer address. Never the password, the
+    passkey's signature or the unlock cookie."""
+    fields = ["login=" + log_field(login), "peer=" + log_field(peer)]
+    fields += ["{}={}".format(k, log_field(v)) for k, v in extra.items()]
+    line = "{} auth {} {} {}\n".format(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), event, result,
+                                        " ".join(fields))
+    try:
+        sys.stderr.write(line)
+        sys.stderr.flush()
+    except (OSError, ValueError):
+        pass                                # a closed or full stderr never fails the request
+
+
 class CountingReader:
     """The request stream, counting the body bytes read (see Handler.handle_one_request)."""
 
@@ -685,14 +711,14 @@ def make_handler(app):
             if method == "POST" and path == "/kosync/users/create":
                 return self.kosync_create()
             if not app.auth.is_owner(self.login()):
-                return self.error(403, "Only the owner's Tailscale login can change things.")
+                return self.refused(path, "not-owner", "Only the owner's Tailscale login can change things.")
             origin = self.headers.get("Origin")
             allowed = {self.headers.get("Host", ""), self.headers.get("X-Forwarded-Host", ""),
                        app.auth.origin.split("://", 1)[-1]} - {""}
             if origin and origin.split("://", 1)[-1] not in allowed:
-                return self.error(403, "Cross-origin request refused.")
+                return self.refused(path, "cross-origin", "Cross-origin request refused.")
             if self.headers.get("X-Console-Action") != "1":
-                return self.error(403, "Missing X-Console-Action header.")
+                return self.refused(path, "no-action-header", "Missing X-Console-Action header.")
             if method == "POST" and path == "/api/epub":
                 if not app.auth.session_until(self.token()):
                     return self.error(401, "Locked: unlock first (an unlock lasts 30 minutes from its last use).")
@@ -715,7 +741,9 @@ def make_handler(app):
                     return self.error(401, "Locked: unlock first.")
                 return self.send(200, {"ok": True, "expiresAt": self.renew() or until})
             if method == "POST" and path == "/api/lock":
+                had = bool(app.auth.session_until(self.token()))
                 app.auth.end_session(self.token())
+                self.auth_log("lock", "ok" if had else "no-unlock")
                 return self.send(200, {"ok": True}, cookie=self.cookie("", 0))
             if method == "POST" and path == "/api/passkey/options":
                 if not app.auth.passkeys_available():
@@ -1031,11 +1059,22 @@ def make_handler(app):
                     return self.send(200, {"ok": True})
             return self.error(404, "Not found.")
 
+        def auth_log(self, event, result, **extra):
+            auth_log(event, result, self.login(), self.client_address[0], **extra)
+
+        def refused(self, path, why, msg):
+            """A 403 before any route: logged when the route was an unlock, a passkey login or a lock."""
+            if path in AUTH_ROUTES:
+                self.auth_log(AUTH_ROUTES[path], "refused", why=why)
+            return self.error(403, msg)
+
         def unlock(self, req):
             """Five wrong passwords in ten minutes lock the password, not the passkeys (owner 2026-11-08)."""
             if not app.auth.password_available():
+                self.auth_log("unlock", "refused", why="no-password-set")
                 return self.error(503, "No password is set up for this console.")
             if app.auth.locked_out() or not app.auth.begin_try():
+                self.auth_log("unlock", "refused", why="locked-out")
                 return self.locked()
             ok = False
             try:
@@ -1043,11 +1082,13 @@ def make_handler(app):
             finally:
                 app.auth.end_try(ok)
             if not ok:
+                self.auth_log("unlock", "fail", fails=app.auth.fails_in_window())
                 if app.auth.locked_out():
                     return self.error(401, "Wrong password. " + lock_message(app)[0])
                 left = auth_mod.MAX_FAILS - app.auth.fails_in_window()
                 return self.error(401, "Wrong password." if left > auth_mod.MAX_FAILS - 3 else
                                   "Wrong password ({} {} left).".format(left, "try" if left == 1 else "tries"))
+            self.auth_log("unlock", "ok", via="password")
             return self.start()
 
         def locked(self):
@@ -1058,9 +1099,13 @@ def make_handler(app):
             """Not held back by the password lockout, and a refusal does not count towards it: each try needs a
             fresh single-use challenge and a signature only the device can make."""
             try:
-                app.auth.login_passkey(req)
+                k = app.auth.login_passkey(req)
             except (ValueError, KeyError, TypeError) as e:
+                # our own ValueError texts only; a KeyError or TypeError would echo the request's shape
+                self.auth_log("passkey", "fail", why=str(e).split(" (")[0].replace(" ", "-")
+                              if isinstance(e, ValueError) else "malformed-request")
                 return self.error(401, "Touch ID / Face ID didn't verify: {}.".format(e))
+            self.auth_log("passkey", "ok", key=k.get("name") if isinstance(k, dict) else None)
             return self.start()
 
         def start(self):
