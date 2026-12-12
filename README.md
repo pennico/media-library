@@ -93,7 +93,7 @@ Status: 1.1.1, used daily by its author. Every release is a git tag on
 | `web/index.html` | the console: one file, no build step |
 | `web/reader.html`, `web/reader.js`, `web/vendor/foliate-js/` | the EPUB reader (foliate-js vendored, see `VENDORED.md`) |
 | `tests/` | one test per database rule, importer, metadata fill, web API |
-| `tools/devdb.py` | development PostgreSQL 18.6 without root (PGDG packages in `.devdb/`) |
+| `tools/devdb.py` | development PostgreSQL 18.7 without root (PGDG packages in `.devdb/`) |
 | `tools/restore_drill.py` | dump/restore + point-in-time recovery drill on the dev cluster |
 | `tools/uicheck/` | browser checks of the console (headless Chromium, on a copy of the dev database or a made-up library): `run.py` |
 | `ops/` | WAL archiver, dump, base backup, restore test, alerts (`backup-alert.sh`) and Joplin feed and list scripts |

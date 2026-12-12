@@ -22,7 +22,7 @@
 set -euo pipefail
 # shellcheck source=ops/lib.sh
 . "$(dirname "$0")/lib.sh"
-IMG=${MEDIALIB_PG_IMAGE:-postgres:18.6-bookworm}
+IMG=${MEDIALIB_PG_IMAGE:-postgres:18.7-bookworm@sha256:e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35}
 NAME=medialib-restore-test
 OUT=$BASE/backups/restore-test.json
 WAL_WAIT=${MEDIALIB_WAL_WAIT_S:-180}      # seconds to wait for the live WAL file in the archive
@@ -96,7 +96,7 @@ else:
 read -r head_id head_hash head_count <<< "$head_vals"
 
 # c. Where the live database is now. Everything before that position must come back in the PITR copy.
-live() { docker exec -u postgres medialib-db psql -X -At -d postgres -c "$1"; }
+live() { docker exec -u postgres -e PGAPPNAME=medialib-restore-test medialib-db psql -X -At -d postgres -c "$1"; }
 required_lsn='' segment='' reached=''
 if ! required_lsn=$(live "SELECT pg_current_wal_lsn()" 2>&1) || ! [[ "$required_lsn" =~ ^[0-9A-F]+/[0-9A-F]+$ ]]; then
   errors+=("could not read the live WAL position: ${required_lsn:0:200}"); required_lsn=

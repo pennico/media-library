@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Development PostgreSQL for media-library, without root or Docker.
 
-Uses the official PGDG Debian packages of the production version (18.6),
+Uses the official PGDG Debian packages of the production version (18.7),
 unpacked into ``.devdb/root`` (plus the few libraries the container lacks),
 and runs a cluster on a unix socket only. Same engine, version, ICU and
 initdb options as production (DESIGN.md §5.3), so tests exercise the real
@@ -36,7 +36,7 @@ SOCK = os.path.join(DEV, "sock")
 ARCHIVE = os.path.join(DEV, "wal-archive")
 SECRETS = os.path.join(DEV, "secrets")
 LOG = os.path.join(DEV, "postgres.log")
-PG_VERSION = "18.6"
+PG_VERSION = "18.7"
 BIN = os.path.join(PREFIX, "usr", "lib", "postgresql", "18", "bin")
 LIB = os.path.join(PREFIX, "usr", "lib", "x86_64-linux-gnu")
 

@@ -10,8 +10,8 @@ this is; the console has no other users.
 
 Short version:
 
-- **PostgreSQL 18** (18.6 today), official Debian image pinned to the exact
-  minor version. It meets every need in §1 with built-in features (domains,
+- **PostgreSQL 18** (18.7 today), official Debian image pinned to the exact
+  minor version and its digest. It meets every need in §1 with built-in features (domains,
   transactional DDL, deferrable constraints, partial indexes, ICU, PITR).
   MySQL 8.4 would need workarounds for five of them. §2.
 - One database `medialib` with six schemas: `catalog` (what things are),
@@ -159,13 +159,13 @@ MySQL 8.4 LTS (MariaDB 11.x noted where it differs).
   stemming, and the audit trigger here does the same job and is tamper-evident.
 
 **Recommendation: PostgreSQL 18.** Pin the image to the exact minor version,
-`postgres:18.6-bookworm`. Bookworm, not the default trixie variant, so the
+`postgres:18.6-bookworm` (since D103 `postgres:18.7-bookworm` plus its digest). Bookworm, not the default trixie variant, so the
 ICU version (72) matches the development cluster used to test this design;
 §5.7 covers moving later. Do not use 19.0 yet: it is new, and a
 "gold-standard" database waits for the first minor releases. Watchtower is
 disabled for the DB container; minor upgrades are a one-line tag change (§5.7).
 
-The development cluster used for phase 1 is the same PostgreSQL 18.6 from the
+The development cluster used for phase 1 is the same PostgreSQL minor (18.7 now) from the
 official PGDG Debian packages, unpacked without root in this container
 (`--with-icu`, ICU 72, checksums on). Tests run against the same engine,
 version and ICU as production.
@@ -183,7 +183,7 @@ version and ICU as production.
  │    • pool "app"      → role ml_app       (reads + writes, audited)       │
  │    • pool "visuals"  → role ml_readonly  (stats.* views only)            │
  │            │ internal network "db" (no host port, no route out)          │
- │  medialib-db   (postgres:18.6-bookworm, checksums, WAL archive)          │
+ │  medialib-db   (postgres:18.7-bookworm, checksums, WAL archive)          │
  └──────────────────────────────────────────────────────────────────────────┘
    <install dir>/{pgdata, wal-archive, backups, media/covers}
        └── the host's file backup (e.g. restic/Backrest) snapshots it
@@ -696,7 +696,7 @@ one host. TLS is terminated by Tailscale Serve for the browser.
 
 ### 5.3 Database container
 
-- `postgres:18.6-bookworm`, `initdb` args: `--locale-provider=builtin
+- `postgres:18.7-bookworm@sha256:…` (tag and digest, D103), `initdb` args: `--locale-provider=builtin
   --builtin-locale=C.UTF-8 --encoding=UTF8 --data-checksums --wal-segsize=1`
   (1 MB WAL segments keep the archive small for a database this quiet).
 - No `ports:`. Only the internal network `db` (no route out; the app reaches
@@ -710,7 +710,11 @@ one host. TLS is terminated by Tailscale Serve for the browser.
   that gzips each segment into `/archive` and refuses to overwrite a different
   file, `archive_timeout=3600`, `summarize_wal=on`, `wal_compression=zstd`,
   `password_encryption=scram-sha-256`, `log_min_duration_statement=500ms`,
-  `log_lock_waits=on`, `timezone=UTC`.
+  `log_lock_waits=on`, `timezone=UTC`, `log_line_prefix='%m [%p] %q%u@%d %a '`
+  (D103: each logged error names the role, the database and the program; every
+  `medialib` command connects as `medialib-<command>`, the console as
+  `medialib-console`, the backup jobs as `medialib-dump`, `medialib-base` and
+  `medialib-restore-test`).
 - Data: bind mounts under the install directory (`pgdata`,
   `wal-archive`, `backups`), inside the host's backup paths.
 
@@ -776,7 +780,8 @@ kept).
 ### 5.6 Tested restore
 
 `ops/restore-test.sh` (weekly cron, Sunday 04:00 after the backups; also run
-on demand) works in a throwaway `postgres:18.6-bookworm` container with no
+on demand) works in a throwaway container of the pinned `postgres:18.7-bookworm@sha256:…`
+(the image `medialib-db` runs; `MEDIALIB_PG_IMAGE` overrides it) with no
 network on a temp directory:
 
 1. **Where the live database is**: it reads the live WAL position, switches
@@ -829,8 +834,10 @@ development cluster, and the result goes in the phase 1 report.
   "unknown", and shows it in `/healthz` and `/api/health`. The app and `tools`
   run with `init: true`: a small init as PID 1 passes SIGTERM on, so a stop or
   a recreate is quick and clean.
-- **Minor** (18.6 → 18.7): change the tag, `docker compose up -d db`, done
-  (same on-disk format).
+- **Minor** (18.7 → 18.8): change the tag and the digest (in the compose file,
+  `ops/restore-test.sh`, the CI workflow and `tools/devdb.py`'s version;
+  `tests/test_deploy_config.py` checks they agree), `docker compose up -d db`,
+  done (same on-disk format).
 - **Major** (18 → 19, later): not scripted yet. By hand: a final dump, a new
   data folder on the new image, restore the dump, verify (the restore test's
   checks), swap. The weekly restore test already rehearses the restore part.

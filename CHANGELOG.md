@@ -10,6 +10,15 @@ Migration 0039.
   line to the console's log (`docker logs medialib-app`) with the result,
   the Tailscale login and the peer address; never a password, signature or
   cookie (SECURITY.md).
+- **PostgreSQL 18.7** (D103), pinned by tag and digest (compose file, restore
+  test, CI, dev cluster). `deploy/update.sh` now brings `medialib-db` up to a
+  changed compose file before the migration (here: a recreate after the
+  pre-update dump, a few seconds down); `--rollback` does the same with the
+  old file.
+- **The database log names who and what** (D103): `log_line_prefix` adds
+  the role, the database and the program, and every `medialib` command
+  connects as `medialib-<command>` (the console as `medialib-console`, the
+  backup jobs as `medialib-dump`, `medialib-base`, `medialib-restore-test`).
 - **A book whose file is still being built is not finished at the end of
   the file** (D101): an edition can be marked as growing (a nightly
   read-along build that holds the chapters read so far), and while it is, a

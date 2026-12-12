@@ -1,0 +1,64 @@
+"""The deployment's fixed facts that live in more than one file: the PostgreSQL image (compose, CI, the restore test,
+the dev cluster's version), the database log's line prefix, each program's application_name, and the cron lines'
+log folder (one no container mounts)."""
+import dataclasses
+import os
+import re
+
+import pytest
+
+from medialib import __main__ as cli
+from medialib import config, db
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def read(path):
+    with open(os.path.join(ROOT, path), encoding="utf-8") as fh:
+        return fh.read()
+
+
+def compose_image():
+    m = re.search(r"^    image: (postgres:\S+)", read("deploy/docker-compose.yml"), re.M)
+    assert m, "no postgres image line in deploy/docker-compose.yml"
+    return m.group(1)
+
+
+def test_the_postgres_image_is_pinned_by_tag_and_digest_everywhere():
+    image = compose_image()
+    m = re.fullmatch(r"postgres:(18\.\d+)-bookworm@sha256:[0-9a-f]{64}", image)
+    assert m, image
+    ci = re.findall(r"image: (postgres:\S+)", read(".github/workflows/ci.yml"))
+    assert ci and set(ci) == {image}
+    assert "IMG=${MEDIALIB_PG_IMAGE:-" + image + "}" in read("ops/restore-test.sh")
+    assert 'PG_VERSION = "{}"'.format(m.group(1)) in read("tools/devdb.py")
+
+
+def test_the_database_log_says_who_and_which_program():
+    compose = read("deploy/docker-compose.yml")
+    assert '- "log_line_prefix=%m [%p] %q%u@%d %a "' in compose
+
+
+@pytest.mark.parametrize("cmd, name", [("serve", "medialib-console"), ("purge-trash", "medialib-purge-trash"),
+                                       ("joplin-lists", "medialib-joplin-lists"), ("migrate", "medialib-migrate")])
+def test_each_command_connects_under_its_own_name(cmd, name):
+    assert cli.app_name(cmd) == name
+
+
+def test_the_command_line_passes_its_name_to_the_connections(monkeypatch):
+    seen = {}
+
+    def stop(**kw):
+        seen.update(kw)
+        raise SystemExit(0)
+    monkeypatch.setattr(config, "from_env", stop)
+    with pytest.raises(SystemExit):
+        cli.main(["purge-trash"])
+    assert seen == {"app_name": "medialib-purge-trash"}
+
+
+def test_the_database_sees_the_application_name(cfg):
+    assert cfg.app_name == "medialib"                                  # library use and tools keep the plain name
+    named = dataclasses.replace(cfg, app_name=cli.app_name("check"))
+    with db.connect(named) as conn:
+        assert conn.execute("SELECT current_setting('application_name') AS a").fetchone()["a"] == "medialib-check"

@@ -1,5 +1,5 @@
 # <install dir>/docker-compose.yml  (DESIGN.md §5.3 and §10; steps: docs/INSTALL.md)
-# db:    PostgreSQL 18.6, no host port, internal network only, WAL archive + backups under this folder.
+# db:    PostgreSQL 18.7 (tag + digest), no host port, internal network only, WAL archive + backups under this folder.
 # app:   the console on 127.0.0.1:8099 -> Tailscale Serve on a tailnet-only HTTPS port.
 # tools: one-off commands (bootstrap, migrate, import, adopt-files): docker compose run --rm tools <command>
 # Feeds run inside app: docker compose exec -T app python -m medialib joplin --tar - --apply (ops/joplin-sync.sh)
@@ -15,7 +15,7 @@ x-hardening: &hardening
 services:
   db:
     <<: *hardening
-    image: postgres:18.6-bookworm
+    image: postgres:18.7-bookworm@sha256:e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35   # minor updates: tag and digest (DESIGN.md §10)
     container_name: medialib-db
     environment:
       POSTGRES_USER: postgres
@@ -53,6 +53,8 @@ services:
       - log_lock_waits=on
       - -c
       - timezone=UTC
+      - -c
+      - "log_line_prefix=%m [%p] %q%u@%d %a "   # who and which program (application_name) caused a logged error
     secrets:
       - source: postgres_pw
         target: postgres.pw

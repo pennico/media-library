@@ -16,6 +16,7 @@ class Config:
     cwa_library: str
     owner_login: str
     pg_bin: str
+    app_name: str = "medialib"     # application_name: which program a connection (and a logged error) is
 
     def password(self, role):
         path = os.path.join(self.secrets_dir, role + ".pw")
@@ -25,7 +26,7 @@ class Config:
     def dsn(self, role, dbname=None):
         return make_conninfo(host=self.db_host, port=self.db_port, user=role,
                              dbname=dbname or self.db_name, password=self.password(role),
-                             application_name="medialib", connect_timeout=10)
+                             application_name=self.app_name, connect_timeout=10)
 
 
 def from_env(**overrides):

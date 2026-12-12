@@ -30,6 +30,10 @@ def days_arg(value):
     return n
 
 
+def app_name(cmd):
+    return "medialib-console" if cmd == "serve" else "medialib-" + cmd
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="medialib", description=__doc__.split("\n\n")[0])
     ap.add_argument("--db", help="database name (default MEDIALIB_DB_NAME or medialib)")
@@ -95,7 +99,8 @@ def main(argv=None):
                                            " --check FILE: is the head kept in FILE still there? (exit 1 if not)")
     ah.add_argument("--check", metavar="FILE", help="a head printed earlier ('-' = stdin)")
     a = ap.parse_args(argv)
-    cfg = config.from_env(**({"db_name": a.db} if a.db else {}))
+    # application_name per command (medialib-console, medialib-purge-trash, ...): the database log names it
+    cfg = config.from_env(app_name=app_name(a.cmd), **({"db_name": a.db} if a.db else {}))
     if a.cmd == "bootstrap":
         bootstrap.bootstrap(cfg)
     elif a.cmd == "migrate":

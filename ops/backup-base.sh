@@ -48,7 +48,7 @@ wal=$(psql -X -Atc "SELECT pg_walfile_name('$lsn')")
 pg_archivecleanup -x .gz "$archive" "$wal"
 SH
 )
-docker exec -u postgres medialib-db sh -ec "$work_sh" sh /backups/base /archive "$ts"
+docker exec -u postgres -e PGAPPNAME=medialib-base medialib-db sh -ec "$work_sh" sh /backups/base /archive "$ts"
 echo "base backup ok: $ts"
 alert ok base "media-library: the base backup works again" "Base backup $ts is good."
 hc HC_PING_BASE

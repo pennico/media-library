@@ -55,7 +55,7 @@ fi
 SH
 )
 prune=1; [ "$mode" = normal ] || prune=0
-docker exec -u postgres medialib-db sh -ec "$work_sh" sh "$dir" "$name" "$prune"
+docker exec -u postgres -e PGAPPNAME=medialib-dump medialib-db sh -ec "$work_sh" sh "$dir" "$name" "$prune"
 echo "dump ok: medialib-$name.dump"
 if [ "$mode" = normal ]; then
   alert ok dump "media-library: the database dump works again" "Dump medialib-$name.dump is good."

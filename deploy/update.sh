@@ -15,10 +15,12 @@
 #      pruned; an older backup-dump.sh writes a normal dump into backups/dumps/ instead); no dump, no update;
 #   3. writes the revision with git archive into app.new/, plus app.new/REVISION (git describe);
 #   4. keeps the installed code as app.prev/ (the one before it is removed) and moves app.new/ to app/;
-#   5. installs a changed deploy/docker-compose.yml (the old one stays as docker-compose.yml.prev);
+#   5. installs a changed deploy/docker-compose.yml (the old one stays as docker-compose.yml.prev) and then
+#      brings medialib-db up to it (a new image or setting recreates it; unchanged, nothing happens);
 #   6. builds, migrates, starts the console, and waits up to 120 s for /healthz to report the new revision.
 #      Otherwise it prints the rollback command and exits 1.
-# --rollback swaps app/ and app.prev/ (and docker-compose.yml.prev) back, builds and starts. A migration that
+# --rollback swaps app/ and app.prev/ (and docker-compose.yml.prev, then brings the database up to it) back, builds
+# and starts. A migration that
 # ran since cannot be undone that way: restore the pre-update dump (docs/INSTALL.md).
 # --dry-run runs the checks (they change nothing in the install) and prints every other step.
 #
@@ -100,6 +102,7 @@ rollback() {
   if [ -f docker-compose.yml.prev ]; then
     say "the compose file goes back too"
     swap docker-compose.yml docker-compose.yml.prev
+    step docker compose up -d --wait db || say "the database did not come up with the old compose file: docker compose ps db"
   fi
   step docker compose build app
   step docker compose up -d app
@@ -177,18 +180,24 @@ update() {
   step mv app app.prev
   step mv app.new app
 
-  # 3. the compose file, when the release changed it
+  # 3. the compose file, when the release changed it; the database follows it before the migration
+  local compose_changed=0
   if [ "$dry" = 1 ]; then
     say "would install the release's deploy/docker-compose.yml if it differs (the old one as docker-compose.yml.prev)"
+    say "would then run: docker compose up -d --wait db (recreates medialib-db only when its image or settings changed)"
   elif cmp -s app/deploy/docker-compose.yml docker-compose.yml; then
     rm -f docker-compose.yml.prev
   else
     cp -p docker-compose.yml docker-compose.yml.prev
     cp app/deploy/docker-compose.yml docker-compose.yml
+    compose_changed=1
     say "the compose file changed: installed the new one, the old one is docker-compose.yml.prev"
   fi
 
   # 4. build, migrate, start, check. From here on the new code is in app/: any failure says how to go back.
+  if [ "$compose_changed" = 1 ]; then
+    step docker compose up -d --wait db || went_wrong "the database did not come up with the new compose file"
+  fi
   step docker compose build app || went_wrong "the build failed (the console still runs the old image)"
   step docker compose run --rm tools migrate || went_wrong "the migration failed (each migration is one transaction: a failed one left nothing behind, earlier ones of this update stay)"
   step docker compose up -d app || went_wrong "the console did not start"

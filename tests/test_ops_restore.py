@@ -95,7 +95,7 @@ def test_a_good_run_compares_everything_and_records_it(inst, server):
     assert server.hc("restore") == ["start", "success"]
     assert inst.alerts() == []
     calls = [" ".join(c) for c in inst.calls()]
-    switch = [i for i, c in enumerate(calls) if c.startswith("docker exec -u postgres medialib-db psql") and
+    switch = [i for i, c in enumerate(calls) if c.startswith("docker exec -u postgres -e PGAPPNAME=medialib-restore-test medialib-db psql") and
               "pg_switch_wal()" in c]
     waited = [i for i, c in enumerate(calls) if c.startswith("docker exec medialib-db test -f /archive/" + SEG)]
     started = [i for i, c in enumerate(calls) if c.startswith("docker run -d --name medialib-restore-test")]

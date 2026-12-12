@@ -1,7 +1,7 @@
 # Install
 
 media-library runs as one Docker Compose project: `medialib-db` (PostgreSQL
-18.6, no host port) and `medialib-app` (the console on `127.0.0.1:8099`),
+18.7, no host port) and `medialib-app` (the console on `127.0.0.1:8099`),
 plus a one-off `tools` service for bootstrap, migrations and imports. Tailscale
 Serve publishes the console on your tailnet only.
 
@@ -472,8 +472,10 @@ Per migration:
 
 ## Upgrades
 
-- **Minor PostgreSQL** (18.6 → 18.7): change the tag in the compose file and
-  `docker compose up -d db`. Same data format.
+- **Minor PostgreSQL** (18.7 → 18.8): a release changes the tag and digest in
+  the compose file; `deploy/update.sh` installs it and recreates `medialib-db`
+  (after its pre-update dump). Same data format. By hand: change both in the
+  compose file and `docker compose up -d db`.
 - **Major** (18 → 19): dump, new data folder on the new image, restore,
   verify. It's the weekly restore test with another image, so it is rehearsed.
 - **OS / ICU change**: the health check fails "sort collations". Reindex the
