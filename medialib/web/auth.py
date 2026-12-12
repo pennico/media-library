@@ -283,7 +283,11 @@ class Auth:
             return False
         if kind != "scrypt" or not isinstance(pw, str) or len(pw) > 1024:
             return False
-        got = hashlib.scrypt(pw.encode(), salt=bytes.fromhex(salt), n=int(n), r=int(r), p=int(p),
+        try:
+            raw = pw.encode()
+        except UnicodeEncodeError:              # a lone surrogate from JSON: a wrong password, logged and counted as one
+            return False
+        got = hashlib.scrypt(raw, salt=bytes.fromhex(salt), n=int(n), r=int(r), p=int(p),
                              maxmem=64 * 1024 * 1024, dklen=len(h) // 2)
         return hmac.compare_digest(got.hex(), h)
 
@@ -338,6 +342,8 @@ class Auth:
 
     def _check_client_data(self, client_data_json, kind, purpose):
         cd = json.loads(client_data_json)
+        if not isinstance(cd, dict):
+            raise ValueError("malformed client data")
         if cd.get("type") != kind:
             raise ValueError("wrong ceremony type")
         with self._lock:

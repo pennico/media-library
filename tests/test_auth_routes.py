@@ -258,6 +258,14 @@ def test_a_locked_out_unlock_and_refused_callers_are_logged(fresh, capsys):
         "auth unlock refused login={} peer=127.0.0.1 why=no-action-header".format(OWNER)]   # not other writes
 
 
+def test_a_password_that_cannot_be_encoded_is_a_logged_wrong_one(fresh, capsys):
+    site = fresh
+    capsys.readouterr()
+    s, r, _ = call(site, "POST", "api/unlock", raw=b'{"password": "\\ud800"}')       # a lone surrogate
+    assert s == 401 and r["error"] == "Wrong password."
+    assert auth_lines(capsys) == ["auth unlock fail login={} peer=127.0.0.1 fails=1".format(OWNER)]
+
+
 def test_a_forged_header_cannot_add_a_line_or_a_field(fresh, capsys):
     site = fresh
     capsys.readouterr()

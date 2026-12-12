@@ -51,6 +51,8 @@ def test_dump_writes_the_audit_head_before_pg_dump_and_pings(inst, server):
     assert head == {"id": 4711, "hash": "ab" * 32, "count": 4711}
     progs = [c[0] for c in inst.calls() if c[0] != "docker"]
     assert progs.index("psql") < progs.index("pg_dump")
+    assert ["docker", "exec", "-u", "postgres", "-e", "PGAPPNAME=medialib-dump", "medialib-db"] in \
+        [c[:7] for c in inst.calls()]                                       # the database log names the job (D103)
     assert server.hc("dump") == ["start", "success"]
     assert inst.alerts() == []
 
@@ -152,6 +154,8 @@ def test_base_removes_leftovers_and_keeps_seven_completed(inst, server):
     assert not [n for n in left if n.endswith(".tmp")]
     assert len(left) == 7 and "20261101-025000" not in left and "20261102-025000" not in left
     assert "20261103-025000" in left
+    assert ["docker", "exec", "-u", "postgres", "-e", "PGAPPNAME=medialib-base", "medialib-db"] in \
+        [c[:7] for c in inst.calls()]
     sql = [c for c in inst.calls() if c[0] == "psql"][0][-1]
     assert "pg_walfile_name('0/3000028')" in sql                    # the oldest completed one, not a .tmp
     clean = [c for c in inst.calls() if c[0] == "pg_archivecleanup"][0]

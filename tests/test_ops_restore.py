@@ -78,6 +78,26 @@ def result(inst):
     return json.loads((inst.dir / "backups" / "restore-test.json").read_text())
 
 
+@pytest.mark.parametrize("good", [True, False])
+def test_the_result_replaces_a_planted_link_instead_of_writing_through_it(inst, tmp_path, good):
+    """backups/ is the database container's folder: a link it put at the result's name (or at the old fixed temp
+    name) must not make the job, which runs as the install user, write into the file it points to."""
+    victim = tmp_path / "victim"
+    victim.write_text("untouched\n")
+    out = inst.dir / "backups" / "restore-test.json"
+    out.unlink(missing_ok=True)
+    out.symlink_to(victim)
+    (inst.dir / "backups" / "restore-test.json.tmp").symlink_to(victim)
+    if not good:
+        (inst.dir / "backups" / "base" / BASE_DIR / "backup_manifest").unlink()
+        (inst.dir / "backups" / "base" / "20261128-025000" / "backup_manifest").unlink()
+    r = run(inst)
+    assert (r.returncode == 0) is good, r.stdout + r.stderr
+    assert victim.read_text() == "untouched\n"
+    assert not out.is_symlink() and result(inst)["ok"] is good
+    assert not list((inst.dir / "backups").glob(".restore-test.*"))
+
+
 def test_a_good_run_compares_everything_and_records_it(inst, server):
     r = run(inst)
     assert r.returncode == 0, r.stdout + r.stderr

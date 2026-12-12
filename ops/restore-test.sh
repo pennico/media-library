@@ -45,15 +45,24 @@ cleanup() {
   docker run --rm -v "$work":/w "$IMG" sh -c 'rm -rf /w/*' >/dev/null 2>&1 || true
   rmdir "$work" 2>/dev/null || true
 }
+# The result goes to a new temp file beside $OUT (created exclusively, never through a link: backups/ is the database
+# container's folder), then renamed over $OUT (a rename replaces a link there, it doesn't follow it).
+write_out() {   # JSON
+  python3 -c 'import os, sys, tempfile
+fd, tmp = tempfile.mkstemp(prefix=".restore-test.", suffix=".tmp", dir=os.path.dirname(sys.argv[1]))
+mask = os.umask(0); os.umask(mask); os.fchmod(fd, 0o666 & ~mask)
+with os.fdopen(fd, "w", encoding="utf-8") as f:
+    f.write(sys.argv[2])
+os.replace(tmp, sys.argv[1])' "$OUT" "$1"
+}
 on_exit() {
   local rc=$? e
   if [ "$finished" != 1 ]; then
     [ "$rc" -ne 0 ] || rc=1
     why=${why:-"stopped at line ${err_line:-?} (exit $rc)"}
     e=$(json_str "$why")
-    printf '{"ok": false, "started": "%s", "finished": "%s", "error": "%s", "errors": ["%s"]}\n' \
-      "$started" "$(date -u +%FT%TZ)" "$e" "$e" > "$OUT.tmp" && mv -f "$OUT.tmp" "$OUT" \
-      || echo "could not write $OUT" >&2
+    write_out "$(printf '{"ok": false, "started": "%s", "finished": "%s", "error": "%s", "errors": ["%s"]}' \
+      "$started" "$(date -u +%FT%TZ)" "$e" "$e")"$'\n' || echo "could not write $OUT" >&2
     echo "restore test FAILED: $why" >&2
   fi
   cleanup
@@ -166,7 +175,7 @@ dump_head=$(head_check dumpcheck)
 
 # The comparisons and the JSON. Exit 0: everything passed; 3: written with ok false and the reasons printed.
 report_py=$(cat <<'PY'
-import json, os, sys
+import json, os, sys, tempfile
 E = os.environ
 errors = [e for e in E["R_ERRORS"].split("\n") if e]
 
@@ -213,8 +222,11 @@ out = {"ok": not errors, "started": E["R_STARTED"], "finished": E["R_FINISHED"],
                 "replayed_to": E["R_REPLAYED"] or None, "rows": pitr_rows},
        "dump": {"file": E["R_DUMP"], "seconds": int(E["R_DUMP_S"]), "audit": E["R_DUMP_CHAIN"],
                 "audit_head": E["R_DUMP_HEAD"], "rows": dump_rows}}
-tmp = E["R_OUT"] + ".tmp"
-with open(tmp, "w", encoding="utf-8") as f:
+fd, tmp = tempfile.mkstemp(prefix=".restore-test.", suffix=".tmp", dir=os.path.dirname(E["R_OUT"]))   # write_out
+mask = os.umask(0)
+os.umask(mask)
+os.fchmod(fd, 0o666 & ~mask)
+with os.fdopen(fd, "w", encoding="utf-8") as f:
     json.dump(out, f, indent=1)
     f.write("\n")
 os.replace(tmp, E["R_OUT"])

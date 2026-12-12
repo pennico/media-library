@@ -4537,7 +4537,7 @@ function renderLists(v, L) {
   v.innerHTML = `<div class="toolbar"><h2>Joplin lists</h2>${pill}</div>
     <div class="charts">
       ${failed ? `<div class="card wide"><h3>The Joplin client stopped</h3><p class="err" style="font-size:13px">${esc(sm.client_error || (sm.errors || []).join("; ") || run.status)}</p>
-        <p class="note">Nothing was taken from the notes in that run. The server's log is <span class="mono">out/joplin-lists.log</span>; <span class="mono">docs/INSTALL.md</span> §6d says what each message means.</p></div>` : ""}
+        <p class="note">Nothing was taken from the notes in that run. The server's log is <span class="mono">logs/joplin-lists.log</span>; <span class="mono">docs/INSTALL.md</span> §6d says what each message means.</p></div>` : ""}
       ${copies.length ? `<div class="card wide"><h3>A conflict copy in Joplin</h3><p class="note">Joplin kept a copy of ${copies.map(c => "<b>" + esc(c.title) + "</b>").join(", ")}: one of your devices changed the note while this server was changing it. The lines only in the copy were taken like the others; delete the copy in Joplin's <b>Conflicts</b> notebook when you have looked at it.</p></div>` : ""}
       <div class="card"><h3>Left in the notes ${left.length ? `<span class="pill warn">${left.length}</span>` : ""}</h3>
         ${left.length ? ["watch", "read"].filter(x => byList(x).length).map(x => `<p class="note" style="margin:6px 0 2px"><b>${NAME[x]}</b></p>` + byList(x).map(l =>

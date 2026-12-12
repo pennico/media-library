@@ -441,7 +441,11 @@ Notes per version:
   0038's functions. Rebuild the joplin image if you use the lists. Several of
   these migrations can't be undone by older code: see Rollback.
 - To the release after 1.1.1: migration 0039; `medialib-db` moves to
-  PostgreSQL 18.7 with its new log prefix (the update recreates it). The cron
+  PostgreSQL 18.7 with its new log prefix. The update to this release still
+  runs the installed (older) `update.sh`, which has no database step: after
+  it, run `docker compose up -d --wait db` once and check
+  `docker inspect -f '{{.Config.Image}}' medialib-db` shows the 18.7 digest
+  (later updates do this themselves). The cron
   jobs log into `logs/` (step 7) instead of `backups/` and `out/`: create it,
   keep the old logs, and point the cron lines there:
 
@@ -452,6 +456,7 @@ Notes per version:
       if [ -f "$g" ] && [ ! -L "$g" ]; then mv "$g" "logs/${g#*/}"; fi
     done
   done
+  find logs -mindepth 1 -maxdepth 1 \( ! -type f -o ! -user "$(id -un)" \) -print -delete   # swapped while moving: look into it
   sed -E "s#$BASE/(backups|out)/(dump|base|restore-test|health|purge|joplin|joplin-lists)\.log#$BASE/logs/\2.log#g" \
     crontab.before-logs | crontab -
   crontab -l | grep -c "$BASE/logs/"   # one per job you run
@@ -464,7 +469,10 @@ cd "$BASE" && app/deploy/update.sh --rollback     # --dry-run first if you like
 ```
 
 `--rollback` swaps `app/` and `app.prev/` (and `docker-compose.yml` and its
-`.prev`) back, builds, starts the console and waits for `/healthz`. It only
+`.prev`) back; when the compose file went back, `docker compose up -d --wait
+db` puts `medialib-db` on the old image and settings (a minor PostgreSQL step
+back keeps the data format). Then it builds, starts the console and waits for
+`/healthz`. It only
 goes back one step, and it can't undo a migration: it lists the migrations
 the code being left has and the older code has not, and names the newest
 pre-update dump.

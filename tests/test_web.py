@@ -576,6 +576,7 @@ def test_passkey_logins_are_logged_without_the_signature(cfg, tmp_path, capsys):
         capsys.readouterr()
         bad = _assertion(key, cred, _b64u(b"not-a-challenge"), origin, "127.0.0.1", 1)
         assert c.call("POST", "api/passkey/login", bad)[0] == 401
+        assert c.call("POST", "api/passkey/login", {"id": cred, "clientDataJSON": _b64u(b"[]")})[0] == 401
         real = app.auth.login_passkey
         app.auth.login_passkey = lambda req: {}["clientDataJSON-from-the-request"]      # a KeyError: not echoed
         try:
@@ -589,7 +590,8 @@ def test_passkey_logins_are_logged_without_the_signature(cfg, tmp_path, capsys):
         err = capsys.readouterr().err
         lines = [line.split(" ", 1)[1] for line in err.splitlines() if " auth " in line]
         assert lines[0] == "auth passkey fail login={} peer=127.0.0.1 why=unknown-or-expired-challenge".format(OWNER)
-        assert lines[1:] == ["auth passkey fail login={} peer=127.0.0.1 why=malformed-request".format(OWNER),
+        assert lines[1:] == ["auth passkey fail login={} peer=127.0.0.1 why=malformed-client-data".format(OWNER),
+                             "auth passkey fail login={} peer=127.0.0.1 why=malformed-request".format(OWNER),
                              "auth passkey ok login={} peer=127.0.0.1 key=Test?laptop".format(OWNER),
                              "auth unlock refused login={} peer=127.0.0.1 why=no-password-set".format(OWNER)]
         assert good["signature"] not in err and bad["signature"] not in err and "from-the-request" not in err
