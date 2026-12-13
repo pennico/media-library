@@ -26,6 +26,11 @@ Migration 0039.
   over it, never through a link; the alerts' day memos move from
   `state/backup-alerts/` to `logs/alert-memos/` (at most one alert told
   twice). An existing install changes its crontab once: docs/INSTALL.md, Update, notes per version.
+- **The restore test no longer fails on an idle database**: when the live
+  WAL position sits exactly on a file boundary, the switch does nothing and
+  the file named by the position is the next, empty one, which is archived
+  only once something is written. The test now waits for the file of the
+  position minus one byte, which holds everything before it.
 - A password that can't be encoded (a lone surrogate) and passkey client
   data that is not a JSON object are refused as ordinary failures (logged,
   and the password one counts), instead of dropping the connection.

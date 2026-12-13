@@ -785,8 +785,12 @@ on demand) works in a throwaway container of the pinned `postgres:18.7-bookworm@
 network on a temp directory:
 
 1. **Where the live database is**: it reads the live WAL position, switches
-   to a new WAL file and waits (up to 180 s) until the file holding that
-   position is in the archive. This is all it does to the live database.
+   to a new WAL file and waits (up to 180 s) until the file holding
+   everything before that position is in the archive: the file of the
+   position minus one byte. On an idle database the position sits exactly on
+   a file boundary; the switch then does nothing, and the file named by the
+   position itself is the next, empty one, archived only once something is
+   written. This is all it does to the live database.
 2. **PITR path**: the newest completed base backup (a `yyyymmdd-HHMMSS`
    folder with a `backup_manifest`, never a `.tmp`), the archived WAL replayed
    to the end, promoted. The copy must have replayed at least to the live

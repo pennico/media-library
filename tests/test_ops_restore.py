@@ -21,7 +21,7 @@ def rules(**over):
     r = {
         "lsn": {"prog": "psql", "match": "pg_current_wal_lsn", "out": "0/4000100\n"},
         "switch": {"prog": "psql", "match": "pg_switch_wal", "out": "0/4000118\n"},
-        "walfile": {"prog": "psql", "match": "pg_walfile_name", "out": SEG + "\n"},
+        "walfile": {"prog": "psql", "match": "pg_walfile_name('0/4000100'::pg_lsn - 1)", "out": SEG + "\n"},
         "recovery": {"prog": "docker", "match": "pg_is_in_recovery", "out": "f\n"},
         "replayed": {"prog": "docker", "match": "pg_last_wal_replay_lsn", "out": "0/4000200\n"},
         "reached": {"prog": "docker", "match": "pg_wal_lsn_diff('0/4000200', '0/4000100') >= 0", "out": "t\n"},
@@ -267,6 +267,25 @@ def test_the_live_wal_file_is_waited_for(inst):
     fake.write_text('#!/bin/sh\n: > "%s"\n' % seg)
     fake.chmod(0o755)
     assert run(inst, MEDIALIB_WAL_WAIT_S="60").returncode == 0
+
+
+def test_an_idle_database_on_a_wal_file_boundary_waits_for_the_file_before_it(inst):
+    """An idle database's position sits on a file boundary (0/5000000 with 1 MB files): the switch is a no-op and the
+    file named by the position itself (...05) stays empty and unarchived. Everything before the position is in the
+    file of position - 1 (...04), already archived; PostgreSQL 18 names it only when asked for position - 1."""
+    nxt = "000000010000000000000005"
+    inst.rules(rules(lsn={"prog": "psql", "match": "pg_current_wal_lsn", "out": "0/5000000\n"},
+                     switch={"prog": "psql", "match": "pg_switch_wal", "out": "0/5000000\n"},
+                     walfile={"prog": "psql", "match": "pg_walfile_name('0/5000000'::pg_lsn - 1)", "out": SEG + "\n"},
+                     fail={"prog": "psql", "match": "pg_walfile_name('0/5000000')", "out": nxt + "\n"},
+                     replayed={"prog": "docker", "match": "pg_last_wal_replay_lsn", "out": "0/5000000\n"},
+                     reached={"prog": "docker", "match": "pg_wal_lsn_diff('0/5000000', '0/5000000') >= 0",
+                              "out": "t\n"}))
+    r = run(inst)
+    assert r.returncode == 0, r.stdout + r.stderr
+    p = result(inst)["pitr"]
+    assert p["wal_file"] == SEG and p["required_lsn"] == "0/5000000" and p["replayed_to"] == "0/5000000"
+    assert not [c for c in inst.calls() if " ".join(c).startswith("docker exec medialib-db test -f /archive/" + nxt)]
 
 
 def test_a_replay_short_of_the_live_position_fails(inst):

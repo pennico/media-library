@@ -13,7 +13,9 @@
 #      dump, e.g. by purge-trash, are fine);
 #   c. the PITR copy replayed at least up to where the live database was when the test started: before the PITR
 #      step it reads the live WAL position, switches to a new WAL file and waits (up to 180 s) until the file
-#      holding that position is in the archive.
+#      holding everything before that position is in the archive (the file of position - 1: on an idle database the
+#      position sits on a file boundary, where the switch does nothing and pg_walfile_name names the next, still
+#      empty file, archived only once something is written).
 # Writes backups/restore-test.json (read by the console's health check). Anything that fails, or a script that stops
 # early, writes {"ok": false, ...} with the reasons ("errors"), so an old ok never stays. A failure is one alert a
 # day (ops/backup-alert.sh) and a healthchecks ping (HC_PING_RESTORE).
@@ -111,7 +113,7 @@ if ! required_lsn=$(live "SELECT pg_current_wal_lsn()" 2>&1) || ! [[ "$required_
   errors+=("could not read the live WAL position: ${required_lsn:0:200}"); required_lsn=
 elif ! live "SELECT pg_switch_wal()" >/dev/null; then
   errors+=("could not switch the live WAL file")
-elif ! segment=$(live "SELECT pg_walfile_name('$required_lsn')" 2>&1) || ! [[ "$segment" =~ ^[0-9A-F]{24}$ ]]; then
+elif ! segment=$(live "SELECT pg_walfile_name('$required_lsn'::pg_lsn - 1)" 2>&1) || ! [[ "$segment" =~ ^[0-9A-F]{24}$ ]]; then
   errors+=("could not name the WAL file of $required_lsn: ${segment:0:200}"); segment=
 else
   deadline=$((SECONDS + WAL_WAIT))
