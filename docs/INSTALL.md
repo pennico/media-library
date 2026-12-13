@@ -440,7 +440,7 @@ Notes per version:
   people purge). Run `migrate` before the next daily `purge-trash`: it calls
   0038's functions. Rebuild the joplin image if you use the lists. Several of
   these migrations can't be undone by older code: see Rollback.
-- To the release after 1.1.1: migration 0039; `medialib-db` moves to
+- To 1.2.0: migration 0039; `medialib-db` moves to
   PostgreSQL 18.7 with its new log prefix. The update to this release still
   runs the installed (older) `update.sh`, which has no database step: after
   it, run `docker compose up -d --wait db` once and check

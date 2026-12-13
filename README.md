@@ -69,8 +69,8 @@ looks like a bookshelf.
   (shared with [agent-console](https://github.com/pennico/agent-console) if
   you use it).
 
-Status: 1.1.1, used daily by its author. Every release is a git tag on
-`main` (`v1.1.1`); [`CHANGELOG.md`](CHANGELOG.md) says what each one changed.
+Status: 1.2.0, used daily by its author. Every release is a git tag on
+`main` (`v1.2.0`); [`CHANGELOG.md`](CHANGELOG.md) says what each one changed.
 
 ## Docs
 

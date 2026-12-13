@@ -4,7 +4,10 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
-Migration 0039.
+## [1.2.0] - 2026-12-13
+
+Update with `deploy/update.sh v1.2.0`, then once `docker compose up -d --wait db`
+(docs/INSTALL.md, Update). Migration 0039.
 
 - **A login trail** (D102): every unlock, passkey login and Lock writes one
   line to the console's log (`docker logs medialib-app`) with the result,

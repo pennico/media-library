@@ -225,8 +225,8 @@ lock, with version-update pull requests off; versions move by hand.
 known advisories. Its version is held to what the owner's Joplin apps accept
 (D74), so they are accepted until a newer CLI is allowed; it runs with a
 read-only filesystem, no capabilities and a login that sees only the Joplin
-folder. Baseline, `npm audit --omit=dev` on 2026-12-02: 61 advisories,
-critical 4 (cross-spawn, form-data, request, tar), high 25, moderate 29,
+folder. Baseline, `npm audit --omit=dev` on 2026-12-13: 63 advisories,
+critical 4 (cross-spawn, form-data, request, tar), high 25, moderate 31,
 low 3. Run it again with each release and record the new numbers here.
 
 ## In scope
