@@ -4595,7 +4595,7 @@ function makePreviewApi(P) {
   return {
     async session() { return {owner: true, login: "preview", unlockedUntil: null, passkeys: {available: false}}; },
     async health() { return {ok: true, at: new Date().toISOString(), checks: [{name: "preview", ok: true, detail: "no server behind this page: nothing to check"}]}; },
-    async readingApps() { return {ready: false, user: "nicola", opds: "https://<server>:8459/opds", kosync: "https://<server>:8459/kosync", documents: [],
+    async readingApps() { return {ready: false, user: "reader", opds: "https://<server>/opds", kosync: "https://<server>/kosync", documents: [],
       opdsBooks: 0, joplin: {lastRun: null, synced: 0, unclear: [], deleted: []}}; },
     async readerPassword() { throw new Error("The preview has no server: the password is on the server only"); },
     async trash() { return {items: [], days: 30}; },

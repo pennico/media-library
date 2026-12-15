@@ -4,6 +4,13 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+- **Dependency audit**: a `pip-audit` workflow checks the hash locks on
+  every push and pull request and weekly (Dependabot reads no `.lock`
+  names); pip-audit itself is installed from its own hash lock.
+- `deploy/update.sh` builds with `--pull`, so an update takes the newest
+  image of the base tag (a rollback still builds from the cached one).
+- The preview page and a test use neutral placeholder addresses.
+
 ## [1.2.0] - 2026-12-13
 
 Update with `deploy/update.sh v1.2.0`, then once `docker compose up -d --wait db`

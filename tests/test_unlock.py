@@ -6,7 +6,7 @@ OWNER = "owner@example.test"
 
 
 def _auth(pw_file, tmp_path, session_s=1800):
-    return auth_mod.Auth(OWNER, "https://host.test:8459", str(pw_file), str(tmp_path / "pk.json"), str(tmp_path), session_s)
+    return auth_mod.Auth(OWNER, "https://host.test", str(pw_file), str(tmp_path / "pk.json"), str(tmp_path), session_s)
 
 
 def _pw(tmp_path, text="correct horse battery"):

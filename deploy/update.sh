@@ -17,10 +17,11 @@
 #   4. keeps the installed code as app.prev/ (the one before it is removed) and moves app.new/ to app/;
 #   5. installs a changed deploy/docker-compose.yml (the old one stays as docker-compose.yml.prev) and then
 #      brings medialib-db up to it (a new image or setting recreates it; unchanged, nothing happens);
-#   6. builds, migrates, starts the console, and waits up to 120 s for /healthz to report the new revision.
+#   6. builds (with --pull: the newest image of the base tag), migrates, starts the console, and waits up to
+#      120 s for /healthz to report the new revision.
 #      Otherwise it prints the rollback command and exits 1.
 # --rollback swaps app/ and app.prev/ (and docker-compose.yml.prev, then brings the database up to it) back, builds
-# and starts. A migration that
+# (from the cached base image, no --pull, so a rollback needs no registry) and starts. A migration that
 # ran since cannot be undone that way: restore the pre-update dump (docs/INSTALL.md).
 # --dry-run runs the checks (they change nothing in the install) and prints every other step.
 #
@@ -198,7 +199,8 @@ update() {
   if [ "$compose_changed" = 1 ]; then
     step docker compose up -d --wait db || went_wrong "the database did not come up with the new compose file"
   fi
-  step docker compose build app || went_wrong "the build failed (the console still runs the old image)"
+  # --pull: the base image is pinned by tag only, so each update also takes that tag's latest (patched) image.
+  step docker compose build --pull app || went_wrong "the build failed (the console still runs the old image)"
   step docker compose run --rm tools migrate || went_wrong "the migration failed (each migration is one transaction: a failed one left nothing behind, earlier ones of this update stay)"
   step docker compose up -d app || went_wrong "the console did not start"
   [ "$dry" = 1 ] && { say "would wait for /healthz to report $revision"; return 0; }

@@ -1,0 +1,3 @@
+# pip-audit for CI's dependency-audit job (it checks requirements.lock and requirements-dev.lock against the
+# advisory databases). Hash-locked in requirements-audit.lock.
+pip-audit==2.10.1

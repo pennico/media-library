@@ -109,9 +109,9 @@ def test_update_to_a_tag(site):
     # the dump came first, with the old code, before app.new existed
     assert c[0] == "dump --pre-update to-v1.1.0" and "app.new existed" not in c and c[1] == "app was v1.0.0"
     docker = [x for x in c if x.startswith("docker ")]
-    assert docker == ["docker compose up -d --wait db", "docker compose build app",
+    assert docker == ["docker compose up -d --wait db", "docker compose build --pull app",
                       "docker compose run --rm tools migrate", "docker compose up -d app"]
-    assert c.index("docker compose build app") > 0 and c[-1].startswith("curl ")
+    assert c.index("docker compose build --pull app") > 0 and c[-1].startswith("curl ")
     assert rev(site) == "v1.1.0" and rev(site, "app.prev") == "v1.0.0"
     assert (site["base"] / "app" / "README.md").read_text() == "two\n"
     assert not (site["base"] / "app.new").exists()
@@ -192,11 +192,11 @@ def test_an_unchanged_compose_file_leaves_the_database_alone(site):
     r = run(site, "v1.1.0")
     assert r.returncode == 0, r.stdout + r.stderr
     assert [x for x in calls(site) if x.startswith("docker ")] == [
-        "docker compose build app", "docker compose run --rm tools migrate", "docker compose up -d app"]
+        "docker compose build --pull app", "docker compose run --rm tools migrate", "docker compose up -d app"]
     assert not (site["base"] / "docker-compose.yml.prev").exists()
 
 
-@pytest.mark.parametrize("step", ["compose build app", "tools migrate", "up -d app", "--wait db"])
+@pytest.mark.parametrize("step", ["compose build --pull app", "tools migrate", "up -d app", "--wait db"])
 def test_a_failed_build_migrate_or_start_gives_the_way_back(site, step):
     r = run(site, "v1.1.0", FAIL_DOCKER=step)
     assert r.returncode == 1
@@ -212,6 +212,7 @@ def test_rollback_swaps_back(site):
     assert rev(site) == "v1.0.0" and rev(site, "app.prev") == "v1.1.0"
     assert "# 1.0" in (site["base"] / "docker-compose.yml").read_text()
     assert "# 1.1" in (site["base"] / "docker-compose.yml.prev").read_text()
+    # a rollback builds from the cached base image (no --pull): it must work without the registry
     assert [x for x in calls(site) if x.startswith("docker ")] == ["docker compose up -d --wait db",
                                                                    "docker compose build app",
                                                                    "docker compose up -d app"]
@@ -230,7 +231,7 @@ def test_dry_run_changes_nothing(site):
     r = run(site, "--dry-run", "v1.1.0")
     assert r.returncode == 0, r.stdout + r.stderr
     assert "would run: bash app/ops/backup-dump.sh --pre-update to-v1.1.0" in r.stdout
-    assert "would run: docker compose build app" in r.stdout and "would run: mv app app.prev" in r.stdout
+    assert "would run: docker compose build --pull app" in r.stdout and "would run: mv app app.prev" in r.stdout
     assert sorted(str(p.relative_to(site["base"])) for p in site["base"].rglob("*")) == before
     assert calls(site) == []
     # a dry run still refuses what a real one would

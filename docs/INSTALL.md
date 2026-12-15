@@ -62,7 +62,7 @@ it, and the build needs the file.
 ## 2. Database
 
 ```bash
-docker compose build
+docker compose build --pull                # --pull: the newest image of the base tag
 docker compose up -d db
 docker exec -u postgres medialib-db psql -Atc "SHOW data_checksums"   # on
 docker compose run --rm tools bootstrap      # roles + database (idempotent)

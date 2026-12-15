@@ -44,6 +44,14 @@ scripts/scan-private.sh --history origin/main..HEAD   # your commits: messages, 
   values into the lock (`pip download --no-deps <name>==<version>` and
   `pip hash <file>`, or the hashes PyPI lists for that version), and check
   in a fresh venv that the install above still works.
+- **Dependency audit.** `.github/workflows/audit.yml` runs `pip-audit` on
+  the three locks (push, pull request, weekly) and fails on any advisory.
+  Fix it by moving the pin; an advisory that cannot be fixed yet is
+  accepted by adding its id to `ACCEPTED` in that workflow and the reason
+  to SECURITY.md. pip-audit itself comes from `requirements-audit.lock`
+  (regenerate with the `uv pip compile` command at its top). Locally:
+  `pip-audit -r requirements.lock -r requirements-dev.lock --no-deps
+  --disable-pip`.
 - **Browser checks.** `tools/uicheck` installs Playwright with `npm ci` from
   its committed `package-lock.json`. The `browser-smoke` job runs
   `tools/uicheck/run.py --smoke` on a made-up library. Locally, "all

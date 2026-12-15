@@ -1,0 +1,38 @@
+name: Dependency audit
+
+# The hash locks checked against the advisory databases (PyPI, OSV). Dependabot reads no .lock names, so this job
+# is what tells about a known vulnerability in a pinned version: on every push and pull request, and weekly, since
+# new advisories appear without a commit. It fails on any finding. An accepted advisory goes into ACCEPTED below
+# (its id) with the reason in SECURITY.md; none today.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pip-audit:
+    runs-on: ubuntu-latest
+    env:
+      ACCEPTED: ""   # space-separated advisory ids (PYSEC-…, GHSA-…, CVE-…), each recorded in SECURITY.md
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Install pip-audit (every file checked against its hash)
+        run: pip install --require-hashes -r requirements-audit.lock
+      - name: Known vulnerabilities in the locked versions
+        run: |
+          ignore=()
+          for id in $ACCEPTED; do ignore+=(--ignore-vuln "$id"); done
+          pip-audit -r requirements.lock -r requirements-dev.lock -r requirements-audit.lock \
+            --no-deps --disable-pip --progress-spinner off "${ignore[@]}"
