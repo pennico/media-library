@@ -119,6 +119,8 @@ def test_a_good_run_compares_everything_and_records_it(inst, server):
     assert p["rows"]["catalog.item"] == 1000 and d["rows"]["catalog.item"] == 950
     assert d["file"] == "/backups/dumps/%s.dump" % DUMP and d["audit"] == "ok 4990"
     assert server.hc("restore") == ["start", "success"]
+    assert "docker rm -f -v medialib-restore-test" in calls        # removed with its anonymous volume
+    assert not [c for c in calls if c.startswith("docker rm") and " -v " not in c]
     assert inst.alerts() == []
     calls = [" ".join(c) for c in inst.calls()]
     switch = [i for i, c in enumerate(calls) if c.startswith("docker exec -u postgres -e PGAPPNAME=medialib-restore-test medialib-db psql") and
@@ -157,6 +159,7 @@ def test_every_failing_step_writes_ok_false_with_the_reason(inst, server, match,
     assert [a[3] for a in inst.alerts()] == ["media-library: the restore test failed"]
     assert inst.alerts()[0][4].startswith(reason)
     assert server.hc("restore") == ["start", "fail"]
+    assert "docker rm -f -v medialib-restore-test" in [" ".join(c) for c in inst.calls()]
 
 
 def test_an_unexpected_stop_still_writes_ok_false(inst):

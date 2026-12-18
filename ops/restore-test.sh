@@ -43,7 +43,7 @@ json_str() {   # a JSON string's inside: no control characters, \ and " escaped
   printf '%s' "${s//\"/\\\"}"
 }
 cleanup() {
-  docker rm -f $NAME >/dev/null 2>&1 || true
+  docker rm -f -v $NAME >/dev/null 2>&1 || true     # -v: also the empty anonymous volume of the image's VOLUME
   [ -n "$work" ] || return 0
   docker run --rm -v "$work":/w "$IMG" sh -c 'rm -rf /w/*' >/dev/null 2>&1 || true
   rmdir "$work" 2>/dev/null || true

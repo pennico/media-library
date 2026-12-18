@@ -4,6 +4,9 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+- **The restore test no longer leaves an empty Docker volume behind**: the
+  throwaway container is removed with `docker rm -v`, so the anonymous volume
+  the postgres image declares goes with it (before, every run left one).
 - **Restore test checks the GIN indexes**: after `pg_amcheck` (btree only),
   amcheck's `gin_index_check` checks every GIN index of the restored copy
   (the title, person and review search indexes); corruption fails the test
