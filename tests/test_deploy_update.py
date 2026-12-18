@@ -99,7 +99,8 @@ def calls(site):
 
 
 def rev(site, folder="app"):
-    return (site["base"] / folder / "REVISION").read_text().strip()
+    """REVISION's first line (git describe); the second is the full commit id"""
+    return (site["base"] / folder / "REVISION").read_text().splitlines()[0]
 
 
 def test_update_to_a_tag(site):
@@ -113,12 +114,27 @@ def test_update_to_a_tag(site):
                       "docker compose run --rm tools migrate", "docker compose up -d app"]
     assert c.index("docker compose build --pull app") > 0 and c[-1].startswith("curl ")
     assert rev(site) == "v1.1.0" and rev(site, "app.prev") == "v1.0.0"
+    full = _git(site["src"], "rev-parse", "v1.1.0^{commit}", env=site["env"])
+    assert (site["base"] / "app" / "REVISION").read_text().splitlines()[1] == full   # what is installed, by its id
     assert (site["base"] / "app" / "README.md").read_text() == "two\n"
     assert not (site["base"] / "app.new").exists()
     assert "# 1.1" in (site["base"] / "docker-compose.yml").read_text()
     assert "# 1.0" in (site["base"] / "docker-compose.yml.prev").read_text()
     assert "pre-update dump: backups/pre-update/medialib-20261201-000000-x.dump" in r.stdout
     assert "warning" not in r.stdout
+
+
+def test_one_run_at_a_time(site):
+    """a second update or rollback while one holds logs/deploy.lock stops at once and changes nothing"""
+    import fcntl
+    (site["base"] / "logs").mkdir()
+    with open(site["base"] / "logs" / "deploy.lock", "a") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        r = run(site, "v1.1.0")
+        rb = run(site, "--rollback")
+    assert r.returncode == 1 and "another deploy or rollback runs" in r.stderr
+    assert rb.returncode == 1 and "another deploy or rollback runs" in rb.stderr
+    assert calls(site) == [] and rev(site) == "v1.0.0" and not (site["base"] / "app.prev").exists()
 
 
 def test_dirty_source_is_refused(site):

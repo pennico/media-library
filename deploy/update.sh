@@ -13,7 +13,8 @@
 #      only warned about;
 #   2. takes a pre-update dump with the installed code's ops/backup-dump.sh (backups/pre-update/, never
 #      pruned; an older backup-dump.sh writes a normal dump into backups/dumps/ instead); no dump, no update;
-#   3. writes the revision with git archive into app.new/, plus app.new/REVISION (git describe);
+#   3. writes the revision with git archive into app.new/, plus app.new/REVISION (git describe on its first
+#      line, the full commit id on its second: what is installed, even when a tag moves later);
 #   4. keeps the installed code as app.prev/ (the one before it is removed) and moves app.new/ to app/;
 #   5. installs a changed deploy/docker-compose.yml (the old one stays as docker-compose.yml.prev) and then
 #      brings medialib-db up to it (a new image or setting recreates it; unchanged, nothing happens);
@@ -24,6 +25,8 @@
 # (from the cached base image, no --pull, so a rollback needs no registry) and starts. A migration that
 # ran since cannot be undone that way: restore the pre-update dump (docs/INSTALL.md).
 # --dry-run runs the checks (they change nothing in the install) and prints every other step.
+# One update or rollback at a time: a second one stops at once and changes nothing (logs/deploy.lock, held for the
+# whole run; the file names the run that holds it). Other tools that deploy this install take the same lock.
 #
 # Environment: MEDIALIB_DIR (the install folder), HEALTHZ_URL (default http://127.0.0.1:8099/healthz),
 # HEALTHZ_WAIT (seconds, default 120).
@@ -171,11 +174,11 @@ update() {
   step mkdir app.new
   if [ "$dry" = 1 ]; then
     say "would run: git -C $src archive $rev | tar -x -C app.new"
-    say "would write app.new/REVISION: $revision"
+    say "would write app.new/REVISION: $revision $rev"
   else
     say "git archive $rev -> app.new/"
     git -C "$src" archive "$rev" | tar -x -C app.new
-    printf '%s\n' "$revision" > app.new/REVISION
+    printf '%s\n%s\n' "$revision" "$rev" > app.new/REVISION
   fi
   step rm -rf app.prev
   step mv app app.prev
@@ -233,6 +236,12 @@ main() {
     die "run it from the install folder (docker-compose.yml, .env) or set MEDIALIB_DIR"
   fi
   [ "$dry" = 1 ] && say "dry run: nothing in $(pwd) changes"
+  if [ "$dry" = 0 ]; then
+    mkdir -p logs
+    exec 9>>logs/deploy.lock
+    flock -n 9 || die "another deploy or rollback runs ($(head -n 1 logs/deploy.lock 2>/dev/null)): nothing changed"
+    printf '%s %s pid %s\n' "$(date '+%F %T')" "${want:-rollback}" "$$" > logs/deploy.lock
+  fi
   if [ "$mode" = rollback ]; then
     [ -z "$want" ] || usage
     rollback
