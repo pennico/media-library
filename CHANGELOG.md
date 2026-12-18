@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+- **Restore test checks the GIN indexes**: after `pg_amcheck` (btree only),
+  amcheck's `gin_index_check` checks every GIN index of the restored copy
+  (the title, person and review search indexes); corruption fails the test
+  like any other step. `restore-test.json` records `pitr.gin_check`.
 - **Dependency audit**: a `pip-audit` workflow checks the hash locks on
   every push and pull request and weekly (Dependabot reads no `.lock`
   names); pip-audit itself is installed from its own hash lock.

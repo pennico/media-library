@@ -794,8 +794,9 @@ network on a temp directory:
 2. **PITR path**: the newest completed base backup (a `yyyymmdd-HHMMSS`
    folder with a `backup_manifest`, never a `.tmp`), the archived WAL replayed
    to the end, promoted. The copy must have replayed at least to the live
-   position of step 1. Then `pg_amcheck --heapallindexed`, `data_checksums`
-   on, `audit.verify()` and row counts per table.
+   position of step 1. Then `pg_amcheck --heapallindexed`, amcheck's
+   `gin_index_check` on every GIN index, `data_checksums` on,
+   `audit.verify()` and row counts per table.
 3. **dump path**: the newest dump restored into a fresh database,
    `audit.verify()` and row counts.
 4. **Comparisons**:

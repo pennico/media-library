@@ -34,6 +34,7 @@ def rules(**over):
         "dump_head": {"prog": "docker", "match": "-d dumpcheck -c SELECT id = 4990 AND encode(hash, 'hex') = '%s' "
                       "AND row_count = 4990 FROM audit.head(4990)" % HASH, "out": "t\n"},
         "checksums": {"prog": "docker", "match": "SHOW data_checksums", "out": "on\n"},
+        "gin": {"prog": "docker", "match": "-d medialib -c SELECT count(gin_index_check(c.oid))", "out": "4\n"},
     }
     fail = over.pop("fail", None)
     r.update(over)
@@ -108,6 +109,11 @@ def test_a_good_run_compares_everything_and_records_it(inst, server):
     assert p["base"] == "/backups/base/" + BASE_DIR                 # completed only: not the .tmp, not the unfinished
     assert {"seconds", "audit", "amcheck", "data_checksums", "rows"} <= set(p)
     assert p["audit"] == "ok 5000" and p["data_checksums"] == "on" and p["amcheck"] == "ok"
+    assert p["gin_check"] == "ok 4"                                # every GIN index checked after pg_amcheck
+    calls = [" ".join(c) for c in inst.calls()]
+    amcheck = [i for i, c in enumerate(calls) if " pg_amcheck " in c]
+    gin = [i for i, c in enumerate(calls) if "gin_index_check" in c]
+    assert amcheck and gin and amcheck[0] < gin[0]                 # amcheck is installed by pg_amcheck first
     assert p["audit_head"] == "ok 4990" and d["audit_head"] == "ok 4990"
     assert p["required_lsn"] == "0/4000100" and p["replayed_to"] == "0/4000200" and p["wal_file"] == SEG
     assert p["rows"]["catalog.item"] == 1000 and d["rows"]["catalog.item"] == 950
@@ -130,6 +136,7 @@ STEPS = [
     ("-d medialib -c SELECT coalesce(first_bad", "PITR audit.verify failed"),
     ("-d medialib -c SELECT string_agg", "PITR counts failed"),
     ("pg_amcheck", "pg_amcheck found corruption"),
+    ("gin_index_check", "GIN index check found corruption"),
     ("SHOW data_checksums", "PITR data_checksums unreadable"),
     ("CREATE DATABASE dumpcheck", "could not create the database for the dump"),
     ("pg_restore", "pg_restore of /backups/dumps/%s.dump failed" % DUMP),

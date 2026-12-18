@@ -2,7 +2,8 @@
 # Weekly restore test (DESIGN.md §5.6; cron: 0 4 * * 0, after the backups and
 # before Watchtower at 04:30). In a throwaway container with no network:
 #   1. PITR path: newest completed base backup + archived WAL replayed to the end,
-#      then pg_amcheck --heapallindexed, audit.verify(), row counts;
+#      then pg_amcheck --heapallindexed, amcheck's gin_index_check on every GIN index (pg_amcheck checks btree
+#      only), audit.verify(), row counts;
 #   2. dump path: newest pg_dump restored into a fresh database, audit.verify(),
 #      row counts.
 # Then it compares:
@@ -165,6 +166,10 @@ pitr_chain=$(q medialib "SELECT coalesce(first_bad::text, 'ok') || ' ' || checke
 pitr_counts=$(q medialib "$COUNTS") || fail "PITR counts failed"
 pitr_head=$(head_check medialib)
 docker exec -u postgres $NAME pg_amcheck --install-missing --heapallindexed -d medialib >/dev/null || fail "pg_amcheck found corruption"
+# GIN indexes (the title/person trigram and review search ones): pg_amcheck checks btree only; amcheck, which
+# pg_amcheck has just installed, has gin_index_check since PostgreSQL 18. It raises an error on corruption.
+gin=$(q medialib "SELECT count(gin_index_check(c.oid)) FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid JOIN pg_am a ON a.oid = c.relam WHERE a.amname = 'gin'") \
+  || fail "GIN index check found corruption"
 checksums=$(q medialib "SHOW data_checksums") || fail "PITR data_checksums unreadable"
 
 t0=$(date +%s)
@@ -219,7 +224,7 @@ if E["R_REQUIRED_LSN"]:
 errors = [" ".join(e.split())[:500] for e in errors]
 out = {"ok": not errors, "started": E["R_STARTED"], "finished": E["R_FINISHED"], "errors": errors,
        "pitr": {"base": E["R_BASE"], "seconds": int(E["R_PITR_S"]), "audit": E["R_PITR_CHAIN"], "amcheck": "ok",
-                "data_checksums": E["R_CHECKSUMS"], "audit_head": E["R_PITR_HEAD"],
+                "gin_check": "ok " + E["R_GIN"], "data_checksums": E["R_CHECKSUMS"], "audit_head": E["R_PITR_HEAD"],
                 "required_lsn": E["R_REQUIRED_LSN"] or None, "wal_file": E["R_SEGMENT"] or None,
                 "replayed_to": E["R_REPLAYED"] or None, "rows": pitr_rows},
        "dump": {"file": E["R_DUMP"], "seconds": int(E["R_DUMP_S"]), "audit": E["R_DUMP_CHAIN"],
@@ -238,7 +243,7 @@ PY
 )
 rc=0
 problems=$(R_ERRORS=$(printf '%s\n' "${errors[@]+"${errors[@]}"}") R_STARTED=$started R_FINISHED=$(date -u +%FT%TZ) \
-  R_BASE=$base R_PITR_S=$pitr_s R_PITR_CHAIN=$pitr_chain R_CHECKSUMS=$checksums R_PITR_HEAD=$pitr_head \
+  R_BASE=$base R_PITR_S=$pitr_s R_PITR_CHAIN=$pitr_chain R_CHECKSUMS=$checksums R_GIN=$gin R_PITR_HEAD=$pitr_head \
   R_REQUIRED_LSN=$required_lsn R_SEGMENT=$segment R_REPLAYED=$replayed R_REACHED=$reached \
   R_PITR_COUNTS=$pitr_counts R_DUMP=$dump R_DUMP_S=$dump_s R_DUMP_CHAIN=$dump_chain R_DUMP_HEAD=$dump_head \
   R_DUMP_COUNTS=$dump_counts R_OUT=$OUT python3 -c "$report_py") || rc=$?
