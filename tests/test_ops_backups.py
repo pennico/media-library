@@ -182,9 +182,21 @@ def test_base_failure_alerts_pings_fail_and_the_tmp_does_not_count(inst, server)
 
 def test_base_does_not_run_twice_at_once(inst, server):
     inst.rules(BASE_RULES)
-    with open(inst.dir / "backups" / ".base.lock", "w") as f:
+    (inst.dir / "logs").mkdir(exist_ok=True)
+    with open(inst.dir / "logs" / "base.lock", "a") as f:
         fcntl.flock(f, fcntl.LOCK_EX)
         r = inst.run("backup-base.sh")
     assert r.returncode == 0 and "another base backup is running" in r.stdout
     assert not [c for c in inst.calls() if c[0] == "pg_basebackup"]
     assert server.hc("base") == []
+
+
+def test_base_never_opens_a_file_in_the_database_containers_folder(inst, server, tmp_path):
+    """C576: backups/ is medialib-db's folder; a link it plants at the old lock name must not be opened by this host job."""
+    inst.rules(BASE_RULES)
+    victim = tmp_path / "victim"
+    victim.write_text("keep\n")
+    (inst.dir / "backups" / ".base.lock").symlink_to(victim)
+    assert inst.run("backup-base.sh").returncode == 0
+    assert victim.read_text() == "keep\n"
+    assert (inst.dir / "logs" / "base.lock").is_file()

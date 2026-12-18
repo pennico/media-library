@@ -754,7 +754,7 @@ Four layers, cheapest first:
    folders named like a backup (UTC `yyyymmdd-HHMMSS`) count: for the 7 kept,
    for the oldest when WAL is pruned, for the health check and for the restore
    test. A failed run's `.tmp` is removed by the next run, and a lock
-   (`backups/.base.lock`) keeps two runs apart. Restores to any second within
+   (`logs/base.lock`, host-only) keeps two runs apart. Restores to any second within
    7 days, as long as the disk is intact.
 4. **The host's file backup** (restic, Backrest, …) snapshots the install
    directory (dumps, base backups, WAL archive), ideally to a second disk and

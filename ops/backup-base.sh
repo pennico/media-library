@@ -5,13 +5,15 @@
 # oldest one. Runs as the install user (docker access); the work happens inside medialib-db as postgres.
 # Only folders named like a backup (UTC yyyymmdd-HHMMSS) count. A failed run leaves <ts>.tmp behind: the next run
 # removes it first, and it is never counted among the 7, never taken as the oldest when WAL is pruned, and never
-# the restore test's choice. A lock (backups/.base.lock) keeps two runs apart.
+# the restore test's choice. A lock (logs/base.lock) keeps two runs apart: in logs/, which no container mounts, so
+# no container can put a link where this host job opens a file (backups/ is the database container's; C576).
 # A failure is one alert a day (ops/backup-alert.sh) and a healthchecks ping (HC_PING_BASE).
 set -euo pipefail
 # shellcheck source=ops/lib.sh
 . "$(dirname "$0")/lib.sh"
 ts=$(date -u +%Y%m%d-%H%M%S)
-exec 9> "$BASE/backups/.base.lock"
+mkdir -p "$BASE/logs"
+exec 9>> "$BASE/logs/base.lock"
 flock -n 9 || { echo "another base backup is running; this one stops"; exit 0; }
 rotate_log base
 hc HC_PING_BASE start

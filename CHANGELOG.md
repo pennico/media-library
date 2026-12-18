@@ -4,6 +4,11 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+- **The base backup's lock moved to `logs/base.lock`**: `ops/backup-base.sh`
+  runs on the host and opened `backups/.base.lock`, in the folder the
+  database container writes, so a link planted there would have made it
+  open another file of the install user. `logs/` is mounted by no
+  container. The old `backups/.base.lock` can be deleted.
 - **The restore test no longer leaves an empty Docker volume behind**: the
   throwaway container is removed with `docker rm -v`, so the anonymous volume
   the postgres image declares goes with it (before, every run left one).
