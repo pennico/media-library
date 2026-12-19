@@ -33,6 +33,7 @@ MAX_FAILS = 5
 # One unlock for the consoles on this host (owner 2026-11-08): see Auth.start_session.
 MAX_UNLOCK_S = 12 * 3600                 # an unlock in use lasts at most this long, then Touch ID or the password again
 UNLOCK_CONTEXT = b"console-unlock-v1"
+SHARED_CONTEXT = b"console-unlock-v2"      # the key with the shared key file: HMAC(key file, this + password file)
 UNLOCK_COOKIE, UNLOCK_COOKIE_DEV = "__Host-console_unlock", "console_unlock"
 FAMILY_LEN = 16                          # the nonce's first characters: the unlock it belongs to, kept across renewals
 
@@ -93,16 +94,54 @@ def hash_password(pw):
     return "scrypt${}${}${}${}${}".format(n, r, p, salt.hex(), h.hex())
 
 
+def shared_key(path):
+    """The consoles' shared random unlock key: read, or made by the first console that needs it (written aside and
+    linked into place, so two consoles starting at once agree on one key). None when it cannot be had."""
+    for _ in range(2):
+        try:
+            with open(path, "rb") as fh:
+                key = fh.read()
+            return key if len(key) >= 32 else None
+        except FileNotFoundError:
+            pass
+        except OSError:
+            return None
+        try:
+            fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path) or ".", prefix=".key-")
+        except OSError:
+            return None
+        try:
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(secrets.token_bytes(32))
+                fh.flush()
+                os.fsync(fh.fileno())
+            try:
+                os.link(tmp, path)
+            except FileExistsError:
+                pass
+            except OSError:
+                return None
+        finally:
+            os.unlink(tmp)
+    return None
+
+
 class Auth:
-    def __init__(self, owner_login, origin, password_file, passkeys_file, state_dir, session_s=SESSION_S):
+    def __init__(self, owner_login, origin, password_file, passkeys_file, state_dir, session_s=SESSION_S,
+                 unlock_dir=None):
         self.owner_login = owner_login or ""
         self.origin = origin or ""
         self.rp_id = self.origin.split("://", 1)[-1].split(":")[0].split("/")[0]
         self.password_file = password_file
         self.passkeys_file = passkeys_file
         self.counters_file = os.path.join(state_dir, "passkey-counters.json") if state_dir else None
-        # unlocks ended by Lock, until their 12-hour cap: shared with every console process using this state folder
-        self.ended_file = os.path.join(state_dir, "ended-unlocks.json") if state_dir else None
+        # the consoles' shared unlock folder (MEDIALIB_UNLOCK_DIR): its random key and the unlocks ended by Lock in any
+        # console; without it, the key comes from the password file alone and ended unlocks stay in the state folder
+        self.unlock_dir = unlock_dir or None
+        self.key_file = os.path.join(unlock_dir, "key") if unlock_dir else None
+        folder = unlock_dir or state_dir
+        # unlocks ended by Lock, until their 12-hour cap: shared with every console process using this folder
+        self.ended_file = os.path.join(folder, "ended-unlocks.json") if folder else None
         self._ended_seen = (None, {})            # (file stat, its contents) last read
         self.session_s = session_s
         self._ended = {}                         # unlock families locked here, until their cap (also without a state folder)
@@ -128,7 +167,10 @@ class Auth:
     # Value: v1.<unlocked at>.<until>.<nonce>.<mac>, mac = HMAC-SHA256(HMAC-SHA256(password file, UNLOCK_CONTEXT), the rest).
     # The nonce's first FAMILY_LEN characters name the unlock and stay the same when it is renewed; Lock ends that
     # family (every copy of the cookie, renewed or not) in the state folder, so a restart or another console process
-    # reading the same folder refuses it too, until the family's 12-hour cap. Other consoles see the nonce as opaque.
+    # reading the same folder refuses it too, until the family's 12-hour cap. With the consoles' shared unlock folder
+    # (MEDIALIB_UNLOCK_DIR) the key is HMAC(the folder's random key file, SHARED_CONTEXT + password file) and the ended
+    # families are kept there, so a Lock in any console on this host (agent-console, the finance console, this one)
+    # ends the unlock in all of them; a new password or a new key file ends every unlock.
 
     def _key(self):
         try:
@@ -136,7 +178,14 @@ class Auth:
                 raw = fh.read().strip()
         except (OSError, TypeError):
             raw = b""
-        return hmac.new(raw, UNLOCK_CONTEXT, hashlib.sha256).digest() if raw else self._fallback
+        if not raw:
+            return self._fallback
+        if self.key_file:
+            shared = shared_key(self.key_file)
+            if shared is None:                   # the folder is set but unusable: an unlock only this process knows
+                return self._fallback
+            return hmac.new(shared, SHARED_CONTEXT + raw, hashlib.sha256).digest()
+        return hmac.new(raw, UNLOCK_CONTEXT, hashlib.sha256).digest()
 
     def start_session(self, first=None, family=None):
         """A new unlock (`first` and `family` keep those of the unlock it renews): (cookie value, until)."""

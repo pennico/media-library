@@ -82,9 +82,15 @@ within those 12 hours. A restart does not lock.
 - **Lock** ends that unlock and every renewed or earlier copy of its cookie
   (D92). The end is recorded in the state folder (`ended-unlocks.json`, kept
   until the 12-hour cap), so it survives a restart and reaches every
-  media-library process that uses the same state folder. Other consoles that
-  read the same password file keep their own list, so a Lock there does not
-  reach this one, and the other way round.
+  media-library process that uses the same state folder. With a shared unlock
+  folder (`CONSOLE_UNLOCK_DIR`, D105) the list is kept there instead, so a Lock
+  in any console that uses the folder (agent-console, a finance console) ends
+  the unlock in all of them; without it, other consoles keep their own list.
+- **The signing key.** Without a shared unlock folder the cookie is signed with
+  a key derived from the password file. With one, the key is a random 32-byte
+  file `key` in that folder, made by the first console that needs it, combined
+  with the password file (D105): reading the password hash is no longer enough
+  to make a cookie, and deleting `key` ends every unlock.
 - **Lockout.** Five wrong passwords in 10 minutes block the password for 10
   minutes. A passkey still unlocks during a password lockout, and a refused
   passkey does not count towards it.

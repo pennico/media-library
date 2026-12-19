@@ -173,7 +173,7 @@ class Server(ThreadingHTTPServer):
 
 
 class App:
-    def __init__(self, cfg, owner_login, origin, password_file, passkeys_file, state_dir, cookie_secure=True,
+    def __init__(self, cfg, owner_login, origin, password_file, passkeys_file, state_dir, cookie_secure=True, unlock_dir=None,
                  reader_user="", reader_password_file=None, find_url="", find_label="", trusted_peers=""):
         self.cfg = cfg
         # the peers whose Tailscale-User-Login header counts (MEDIALIB_TRUSTED_PEERS); None: every peer
@@ -183,7 +183,7 @@ class App:
                                    name="app")
         self.ro_pool = ConnectionPool(cfg.dsn(db.ROLE_READONLY), min_size=1, max_size=2, kwargs=kw, open=True,
                                       name="readonly")
-        self.auth = auth_mod.Auth(owner_login, origin, password_file, passkeys_file, state_dir)
+        self.auth = auth_mod.Auth(owner_login, origin, password_file, passkeys_file, state_dir, unlock_dir=unlock_dir)
         self.reader = reader.Reader(reader_user, reader_password_file)
         # "find this book" link for books without a file: a URL template with {q}, e.g. a search page.
         # .env gives the default; the owner can change it in the console, since search sites move domains.
@@ -1307,6 +1307,7 @@ def from_env(cfg):
                 password_file=env.get("MEDIALIB_PASSWORD_FILE", "/secrets/console-password"),
                 passkeys_file=env.get("MEDIALIB_PASSKEYS_FILE", "/agent-console-state/passkeys.json"),
                 state_dir=env.get("MEDIALIB_STATE_DIR", "/state"),
+                unlock_dir=env.get("MEDIALIB_UNLOCK_DIR") or None,
                 cookie_secure=env.get("MEDIALIB_COOKIE_SECURE", "1") != "0",
                 reader_user=env.get("MEDIALIB_READER_USER", ""),
                 reader_password_file=env.get("MEDIALIB_READER_PASSWORD_FILE", "/run/secrets/reader.pw"),

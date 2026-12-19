@@ -42,7 +42,11 @@ publish in step 4, and `MEDIALIB_SRC` to the full path of `src/` (the
 clone updates come from, e.g. `/srv/media-library/src`). If you use
 [agent-console](https://github.com/pennico/agent-console), you can point
 `CONSOLE_PASSWORD_FILE` at its password file and `AGENT_CONSOLE_STATE` at its
-state folder: the same password and passkeys then unlock both.
+state folder: the same password and passkeys then unlock both. Point
+`CONSOLE_UNLOCK_DIR` of every console at one folder the install user can write
+(e.g. `/srv/console-unlock`, mode 700) so a Lock in any of them ends the unlock
+in all, and the cookie is signed with that folder's random key (D105). It
+defaults to `./state/unlock`, which media-library alone uses.
 
 Optional keys in `.env`:
 

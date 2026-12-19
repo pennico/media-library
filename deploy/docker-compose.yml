@@ -99,6 +99,7 @@ services:
       MEDIALIB_SECRETS_DIR: /run/secrets
       MEDIALIB_MEDIA_DIR: /media
       MEDIALIB_STATE_DIR: /state
+      MEDIALIB_UNLOCK_DIR: /console-unlock
       MEDIALIB_BACKUP_DIR: /backups
       MEDIALIB_ORIGIN: ${MEDIALIB_ORIGIN}
       OWNER_LOGIN: ${OWNER_LOGIN}
@@ -127,6 +128,7 @@ services:
       - ./backups:/backups:ro
       - ${CONSOLE_PASSWORD_FILE}:/console-password:ro
       - ${AGENT_CONSOLE_STATE}:/agent-console-state:ro
+      - ${CONSOLE_UNLOCK_DIR:-./state/unlock}:/console-unlock   # shared with the other consoles (D105)
     ports:
       - "127.0.0.1:8099:8099"
     networks: [db, egress]               # egress: Apple Books / Open Library / TMDB lookups, cover and poster downloads

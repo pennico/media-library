@@ -88,3 +88,39 @@ def test_ended_unlocks_are_kept_until_their_cap(tmp_path, monkeypatch):
     import json
     kept = json.loads((tmp_path / "ended-unlocks.json").read_text())
     assert len(kept) == 1 and min(kept.values()) > t0 + auth_mod.MAX_UNLOCK_S
+
+
+def _shared(pw_file, tmp_path, unlock_dir, state):
+    (tmp_path / state).mkdir(exist_ok=True)
+    return auth_mod.Auth(OWNER, "https://host.test", str(pw_file), None, str(tmp_path / state),
+                         unlock_dir=str(unlock_dir) if unlock_dir else None)
+
+
+def test_the_shared_unlock_folder_ends_a_lock_in_every_console(tmp_path):
+    """With the consoles' shared folder the key is a random file the first console makes, and a Lock in one console is
+    refused by the others, each with its own state folder."""
+    import json
+    pw, shared = _pw(tmp_path), tmp_path / "unlock"
+    shared.mkdir()
+    media, finance = _shared(pw, tmp_path, shared, "m"), _shared(pw, tmp_path, shared, "f")
+    token, until = media.start_session()
+    key = (shared / "key").read_bytes()
+    assert len(key) == 32 and [x.name for x in shared.iterdir()] == ["key"]
+    assert finance.session_until(token) == until
+    alone = _shared(pw, tmp_path, None, "a")                     # without the folder: the old key
+    assert alone.session_until(token) is None and media.session_until(alone.start_session()[0]) is None
+    finance.end_session(token)
+    assert media.session_until(token) is None                    # locked in the other console
+    assert set(json.loads((shared / "ended-unlocks.json").read_text())) == {token.split(".")[3][:auth_mod.FAMILY_LEN]}
+    later = _shared(pw, tmp_path, shared, "m")
+    assert later.session_until(token) is None and (shared / "key").read_bytes() == key
+    (shared / "key").write_bytes(b"short")
+    assert later.session_until(later.start_session()[0]) is not None   # unusable: this process's own unlock
+    assert finance.session_until(later.start_session()[0]) is None
+
+
+def test_two_consoles_making_the_key_at_once_agree(tmp_path):
+    path = str(tmp_path / "key")
+    keys = {auth_mod.shared_key(path) for _ in range(3)}
+    assert len(keys) == 1 and len(keys.pop()) == 32
+    assert [p.name for p in tmp_path.iterdir()] == ["key"]

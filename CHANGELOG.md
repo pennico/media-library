@@ -4,6 +4,11 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+- **One Lock for every console on the host**: with a shared unlock folder
+  (`CONSOLE_UNLOCK_DIR`, D105) a Lock in agent-console, a finance console or
+  media-library ends the unlock in all of them, and the cookie is signed with
+  that folder's random key instead of a key derived from the password hash.
+  Unlocks made before the update end once.
 - **The base backup's lock moved to `logs/base.lock`**: `ops/backup-base.sh`
   runs on the host and opened `backups/.base.lock`, in the folder the
   database container writes, so a link planted there would have made it
