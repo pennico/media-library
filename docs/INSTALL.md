@@ -45,8 +45,8 @@ clone updates come from, e.g. `/srv/media-library/src`). If you use
 state folder: the same password and passkeys then unlock both. Point
 `CONSOLE_UNLOCK_DIR` of every console at one folder the install user can write
 (e.g. `/srv/console-unlock`, mode 700) so a Lock in any of them ends the unlock
-in all, and the cookie is signed with that folder's random key (D105). It
-defaults to `./state/unlock`, which media-library alone uses.
+in all, and the cookie is signed with that folder's random key (D105). Unset,
+the shared folder is off and Lock ends the unlock here only.
 
 Optional keys in `.env`:
 
