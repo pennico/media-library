@@ -22,6 +22,7 @@ import json
 import math
 import os
 import secrets
+import sys
 import tempfile
 import threading
 import time
@@ -245,15 +246,18 @@ class Auth:
             self._ended[got[2]] = cap
         if not self.ended_file:
             return
-        os.makedirs(os.path.dirname(self.ended_file), exist_ok=True)
-        with open(self.ended_file + ".lock", "a") as lk:            # two processes locking at once keep both
-            fcntl.flock(lk, fcntl.LOCK_EX)
-            data = {k: v for k, v in self._read_ended().items() if v > now}
-            data[got[2]] = cap
-            fd, tmp = tempfile.mkstemp(dir=os.path.dirname(self.ended_file))
-            with os.fdopen(fd, "w") as fh:
-                json.dump(data, fh)
-            os.replace(tmp, self.ended_file)
+        try:
+            os.makedirs(os.path.dirname(self.ended_file), exist_ok=True)
+            with open(self.ended_file + ".lock", "a") as lk:        # two processes locking at once keep both
+                fcntl.flock(lk, fcntl.LOCK_EX)
+                data = {k: v for k, v in self._read_ended().items() if v > now}
+                data[got[2]] = cap
+                fd, tmp = tempfile.mkstemp(dir=os.path.dirname(self.ended_file))
+                with os.fdopen(fd, "w") as fh:
+                    json.dump(data, fh)
+                os.replace(tmp, self.ended_file)
+        except OSError as e:                     # the Lock still clears the cookie; the other consoles may miss it
+            sys.stderr.write("unlock: could not record the Lock in {}: {}\n".format(self.ended_file, type(e).__name__))
 
     def _read_ended(self):
         try:

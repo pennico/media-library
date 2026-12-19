@@ -124,3 +124,13 @@ def test_two_consoles_making_the_key_at_once_agree(tmp_path):
     keys = {auth_mod.shared_key(path) for _ in range(3)}
     assert len(keys) == 1 and len(keys.pop()) == 32
     assert [p.name for p in tmp_path.iterdir()] == ["key"]
+
+
+def test_a_lock_that_cannot_be_written_still_locks_here(tmp_path, capsys):
+    pw, shared = _pw(tmp_path), tmp_path / "unlock"
+    shared.mkdir()
+    a = _shared(pw, tmp_path, shared, "m")
+    token, _ = a.start_session()
+    (shared / "ended-unlocks.json.lock").mkdir()                 # opening it fails
+    a.end_session(token)
+    assert a.session_until(token) is None and "could not record the Lock" in capsys.readouterr().err
