@@ -139,6 +139,7 @@ Commands that change data are dry runs unless `--apply`.
 | `check` | lists of rows to look at, ids only; changes nothing |
 | `undated-watches [--ids N,N]`, `extra-editions [--ids N,N]` | approved data corrections (`--ids` does exactly what a dry run listed) |
 | `purge-trash [--days N]` | delete for good what is in the trash longer than 30 days |
+| `retired-files [--days N] [--edition N] [--ids N,N]` | delete for good the stored files a newer file replaced (retired longer than 30 days; `--days 0` all) |
 | `audit-head [--check FILE]` | print the audit chain's head as JSON, or check that the head in FILE is still there |
 | `test-data [--remove]` | made-up items in the Test section |
 | `serve` | the console |

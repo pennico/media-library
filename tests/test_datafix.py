@@ -412,3 +412,95 @@ def test_sync_page_shows_notes_of_purged_items_and_unknown_documents(app, tmp_pa
     deleted = {d["title"]: d for d in queries.reading_apps(app)["joplin"]["deleted"]}
     title = app.execute("SELECT title FROM sync.joplin_note WHERE note_id = %s", (note,)).fetchone()["title"]
     assert "deleted for good" in deleted[title]["problem"] and deleted[title]["kind"] == "book"
+
+
+# ------------------------------------------------------------ retired files
+
+def stored_book(conn, media_dir):
+    """A book with two stored builds: an older one retired (its KOReader id an alias, as a nightly build leaves
+    it) and the live one; both files on disk."""
+    import os
+    with tx(conn, client="test"):
+        item, ed = new_book(conn, uniq("Made-up read-along"))
+        add_entry(conn, item)
+    out = []
+    for _ in range(2):
+        sha, md5 = uuid.uuid4().hex * 2, uuid.uuid4().hex
+        rel = "files/{}/{}.epub".format(sha[:2], sha)
+        os.makedirs(os.path.join(media_dir, os.path.dirname(rel)), exist_ok=True)
+        with open(os.path.join(media_dir, rel), "wb") as fh:
+            fh.write(b"x" * 10)
+        with tx(conn, client="test"):
+            fid = conn.execute("INSERT INTO catalog.edition_file (edition_id, format, storage, rel_path, size_bytes,"
+                               " sha256, kosync_md5) VALUES (%s, 'epub', 'store', %s, 10, %s, %s) RETURNING id",
+                               (ed, rel, sha, md5)).fetchone()["id"]
+        out.append({"id": fid, "rel": rel, "md5": md5})
+    old, new = out
+    with tx(conn, client="test"):
+        conn.execute("UPDATE catalog.edition_file SET deleted_at = now() WHERE id = %s", (old["id"],))
+        conn.execute("INSERT INTO catalog.document_alias (document, edition_id, edition_file_id, source)"
+                     " VALUES (%s, %s, %s, 'owner')", (old["md5"], ed, old["id"]))
+    return item, ed, old, new
+
+
+def file_row(conn, fid):
+    return conn.execute("SELECT id FROM catalog.edition_file WHERE id = %s", (fid,)).fetchone()
+
+
+def test_retired_files_listed_then_deleted_as_the_owners_keeping_the_reading_id(app, tmp_path):
+    import os
+    from medialib.feeds import kosync
+    item, ed, old, new = stored_book(app, str(tmp_path))
+    assert datafix.retired_files(app, days=30, edition=ed) == []          # retired today: the wait keeps it
+    assert [r["id"] for r in datafix.retired_files(app, days=0, edition=ed)] == [old["id"]]
+    assert datafix.drop_retired_files(app, str(tmp_path), days=0, edition=ed, **quiet) == [old["id"]]   # dry run
+    assert file_row(app, old["id"]) and os.path.exists(tmp_path / old["rel"])
+    done = datafix.drop_retired_files(app, str(tmp_path), ids=[old["id"], new["id"]], days=0, edition=ed,
+                                      apply=True, **quiet)
+    assert done == [old["id"]]                                            # the live file does not fit the rule
+    assert file_row(app, old["id"]) is None and not os.path.exists(tmp_path / old["rel"])
+    assert file_row(app, new["id"]) and os.path.exists(tmp_path / new["rel"])
+    alias = app.execute("SELECT edition_id, edition_file_id FROM catalog.document_alias WHERE document = %s",
+                        (old["md5"],)).fetchone()
+    assert alias["edition_id"] == ed and alias["edition_file_id"] is None
+    assert kosync.book_for(app, old["md5"])["item_id"] == item            # the old build's position finds the book
+    au = app.execute("SELECT source, client FROM audit.change WHERE table_name = 'catalog.edition_file' AND op = 'D'"
+                     " AND row_key = jsonb_build_object('id', %s::bigint)", (old["id"],)).fetchone()
+    assert au["source"] == "owner" and au["client"] == datafix.RETIRED_CLIENT
+    assert datafix.drop_retired_files(app, str(tmp_path), days=0, edition=ed, apply=True, **quiet) == []
+
+
+def test_a_retired_file_without_an_alias_leaves_its_reading_id_as_one(app, tmp_path):
+    item, ed, old, new = stored_book(app, str(tmp_path))
+    with tx(app, client="test"):
+        app.execute("DELETE FROM catalog.document_alias WHERE document = %s", (old["md5"],))
+    datafix.drop_retired_files(app, str(tmp_path), days=0, edition=ed, apply=True, **quiet)
+    alias = app.execute("SELECT edition_id, edition_file_id, source FROM catalog.document_alias WHERE document = %s",
+                        (old["md5"],)).fetchone()
+    assert alias == {"edition_id": ed, "edition_file_id": None, "source": "owner"}
+
+
+def test_a_retired_file_whose_bytes_a_live_row_uses_stays_on_disk(app, tmp_path):
+    import os
+    item, ed, old, new = stored_book(app, str(tmp_path))
+    with tx(app, client="test"):                                          # the live row points at the same path
+        app.execute("UPDATE catalog.edition_file SET rel_path = %s WHERE id = %s", (old["rel"], new["id"]))
+    datafix.drop_retired_files(app, str(tmp_path), days=0, edition=ed, apply=True, **quiet)
+    assert file_row(app, old["id"]) is None and os.path.exists(tmp_path / old["rel"])
+
+
+def test_the_database_refuses_to_purge_a_live_file_or_a_hard_delete_by_the_app(app, tmp_path):
+    from test_schema import sqlstate
+    item, ed, old, new = stored_book(app, str(tmp_path))
+    with sqlstate("ML002", "not a retired file"):
+        with tx(app, client="test"):
+            app.execute("SELECT path FROM catalog.purge_retired_file(%s)", (new["id"],))
+    with sqlstate("42501"):
+        with tx(app, client="test"):
+            app.execute("DELETE FROM catalog.edition_file WHERE id = %s", (old["id"],))
+    assert file_row(app, new["id"]) and file_row(app, old["id"])
+
+
+def test_retired_files_refuses_a_negative_wait(app):
+    with pytest.raises(ValueError):
+        datafix.retired_files(app, days=-1)

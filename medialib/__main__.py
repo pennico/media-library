@@ -14,6 +14,7 @@
     python -m medialib check                     # data lists to look at (ids only); changes nothing
     python -m medialib undated-watches [--ids N,N] [--apply]   # an undated watch beside a dated one (D95)
     python -m medialib extra-editions [--ids N,N] [--apply]    # second editions the Yamtrack import made (D95)
+    python -m medialib retired-files [--days 30] [--edition N] [--ids N,N] [--apply]   # stored files a newer one replaced (D106)
     python -m medialib titles [--apply]          # movies' and series' titles in other languages, from TMDB
     python -m medialib audit-head [--check FILE] # the audit chain's head as JSON (D94), or compare one kept earlier
 """
@@ -92,6 +93,12 @@ def main(argv=None):
     for x in (uw, ee):
         x.add_argument("--ids", help="only these ids (comma-separated), as a dry run listed them")
         x.add_argument("--apply", action="store_true", help="write (default: list what would change)")
+    rf = sub.add_parser("retired-files", help="delete for good the stored files a newer file replaced, retired for"
+                                              " longer than --days (dry run unless --apply)")
+    rf.add_argument("--days", type=days_arg, default=30, help="0: every retired file")
+    rf.add_argument("--edition", type=int, help="only this edition's files")
+    rf.add_argument("--ids", help="only these ids (comma-separated), as a dry run listed them")
+    rf.add_argument("--apply", action="store_true", help="write (default: list what would change)")
     ti = sub.add_parser("titles", help="English, Italian and Danish titles of the movies and series, from TMDB"
                                        " (dry run unless --apply; needs the TMDB key)")
     ti.add_argument("--apply", action="store_true")
@@ -208,6 +215,15 @@ def main(argv=None):
                 print(e, file=sys.stderr)
                 return 2
             fix(conn, ids=ids, apply=a.apply)
+    elif a.cmd == "retired-files":
+        from . import datafix, db
+        try:
+            ids = datafix.parse_ids(a.ids)
+        except ValueError as e:
+            print(e, file=sys.stderr)
+            return 2
+        with db.connect(cfg, db.ROLE_APP) as conn:
+            datafix.drop_retired_files(conn, cfg.media_dir, ids=ids, days=a.days, edition=a.edition, apply=a.apply)
     elif a.cmd == "titles":
         import os
         from . import db, titles

@@ -189,7 +189,7 @@ refuses automated changes to values the owner set; every change to `catalog.*`
 and `library.*` lands in an append-only, hash-chained `audit.change`
 (`audit.verify()`). `ingest.*` and `sync.*` are feed bookkeeping and not
 audited; what they cause in the catalog and library is. The data commands
-(`undated-watches`, `extra-editions`, `adopt-files`) write as the owner's
+(`undated-watches`, `extra-editions`, `adopt-files`, `retired-files`) write as the owner's
 source, so the audit shows them as the owner's approved changes.
 
 What the chain shows: `audit.verify()` detects a row changed or removed in

@@ -4,6 +4,11 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+- **`medialib retired-files`** deletes for good the stored files a newer
+  file replaced (each nightly build of a growing read-along stayed in the
+  store in full): dry run unless `--apply`, retired longer than `--days`
+  (30), `--edition` and `--ids` to narrow it. A reading app that still has
+  an old build finds the book through its KOReader id (D106, migration 0040).
 - **One Lock for every console on the host**: with a shared unlock folder
   (`CONSOLE_UNLOCK_DIR`, D105) a Lock in agent-console, a finance console or
   media-library ends the unlock in all of them, and the cookie is signed with

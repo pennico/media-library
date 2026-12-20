@@ -1308,6 +1308,16 @@ contribution, none removed within `--days` (read from `audit.change`) and
 created before that, through `catalog.purge_people(days)` (0038; `SECURITY
 DEFINER`, like `library.purge_item`; it refuses a wait under 1 day).
 
+**Retired files (D106).** A stored file a newer one replaced (each nightly
+build of a growing read-along, an upload over CWA's copy) stays a retired
+row with its bytes in the store. `medialib retired-files` (dry run unless
+`--apply`; by hand, not in cron) deletes those retired longer than `--days`
+(30; `--edition`, `--ids` narrow it) through `catalog.purge_retired_file()`
+(0040; `SECURITY DEFINER`, it refuses a live file): a document alias keeps
+the file's KOReader id for the book (its file id cleared; an id nothing else
+holds becomes an alias), the row goes, and the bytes no other row uses are
+deleted from disk. The audit keeps the row (op `D`).
+
 **Undo of a delete (D93).** Moving to the Trash, deleting a reading and
 deleting a section are soft and have restore routes, so an Undo keeps ids,
 places and history:

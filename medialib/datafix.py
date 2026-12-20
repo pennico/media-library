@@ -3,6 +3,7 @@
     python -m medialib check                                   # lists to look at; changes nothing
     python -m medialib undated-watches [--ids N,N] [--apply]   # an undated watch beside a dated one
     python -m medialib extra-editions [--ids N,N] [--apply]    # second editions the Yamtrack import made
+    python -m medialib retired-files [--days 30] [--edition N] [--ids N,N] [--apply]   # replaced stored files (D106)
 
 Each correction prints what it would change (ids only), and writes only with --apply: one audited write
 transaction as the owner's (source 'owner', client 'datafix:<command>'), soft deletes the console's history
@@ -133,6 +134,49 @@ def drop_extra_editions(conn, ids=None, apply=False, log=print):
                                  "deleted" if apply else "to delete (dry run: add --apply)"))
     return [r["id"] for r in rows]
 
+
+# ------------------------------------------------------- retired files
+
+RETIRED_CLIENT = "datafix:retired-files"
+
+RETIRED_SQL = """
+SELECT f.id, f.edition_id, f.size_bytes, f.deleted_at
+  FROM catalog.edition_file f
+ WHERE f.deleted_at IS NOT NULL AND f.storage = 'store'
+   AND f.deleted_at < now() - make_interval(days => %(days)s)
+   AND (%(edition)s::bigint IS NULL OR f.edition_id = %(edition)s::bigint)
+ ORDER BY f.edition_id, f.id"""
+
+
+def retired_files(conn, days=30, edition=None):
+    """Stored files a newer file replaced (a nightly build of a growing read-along, an upload over CWA's copy),
+    retired for longer than `days`: their rows and bytes stay until deleted for good (D106)."""
+    if days < 0:
+        raise ValueError("days cannot be negative")
+    return conn.execute(RETIRED_SQL, {"days": days, "edition": edition}).fetchall()
+
+
+def drop_retired_files(conn, media_dir, ids=None, days=30, edition=None, apply=False, log=print):
+    """Delete retired stored files for good: the row through catalog.purge_retired_file (0040; the KOReader id
+    stays an alias of the book), then the bytes no other row uses."""
+    from .web import writes
+    rows = _limit(retired_files(conn, days, edition), ids, log, "file")
+    for r in rows:
+        log("{} file {} (edition {}, {:.1f} MB, retired {:%Y-%m-%d})".format(
+            "delete" if apply else "would delete", r["id"], r["edition_id"], r["size_bytes"] / 1e6, r["deleted_at"]))
+    if apply and rows:
+        paths = []
+        with db.write_tx(conn, "owner", RETIRED_CLIENT, reason="a retired file deleted for good"):
+            still = {r["id"] for r in retired_files(conn, days, edition)}
+            rows = [r for r in rows if r["id"] in still]
+            for r in rows:
+                paths += [p["path"] for p in conn.execute("SELECT path FROM catalog.purge_retired_file(%s)",
+                                                          (r["id"],)).fetchall()]
+        writes.remove_media(media_dir, paths)
+    log("{} retired file{} ({:.1f} MB) {}".format(len(rows), "" if len(rows) == 1 else "s",
+                                                  sum(r["size_bytes"] for r in rows) / 1e6,
+                                                  "deleted" if apply else "to delete (dry run: add --apply)"))
+    return [r["id"] for r in rows]
 
 # ------------------------------------------------------------------ check
 
