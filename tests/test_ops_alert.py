@@ -3,6 +3,7 @@
 no base backup, all fine) plus a failing WAL archiver, served from a local HTTP server."""
 import datetime
 import subprocess
+import time
 
 import pytest
 
@@ -70,6 +71,19 @@ def test_a_failing_check_is_one_alert_with_its_name_and_detail(inst, server, sta
     assert inst.alerts() == [["--prio", "high", "--", "media-library: {} failing".format(name), detail]]
     assert inst.memo("health-" + slug) == datetime.date.today().isoformat() + " fail"
     assert server.hc("health") == ["start", "fail"]
+
+
+@pytest.mark.parametrize("tz", ["Etc/GMT-14", "Etc/GMT+12"])
+def test_the_scripts_day_is_the_tests_day_in_every_time_zone(inst, monkeypatch, tz):
+    """26 hours apart: at any moment at least one of the two is on another day than UTC."""
+    monkeypatch.setenv("TZ", tz)
+    time.tzset()
+    try:
+        inst.run("backup-alert.sh", "fail", "dump", "t", "b")
+        assert inst.memo("dump") == datetime.date.today().isoformat() + " fail"
+    finally:
+        monkeypatch.undo()
+        time.tzset()
 
 
 def test_at_most_one_alert_per_check_and_day_then_again_the_next_day(inst, server):

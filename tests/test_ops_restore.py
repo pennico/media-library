@@ -1,6 +1,7 @@
 """ops/restore-test.sh with stub commands: every way out but the final success writes ok:false, only completed base
 backups are restored, and the dump is compared with the PITR copy (audit chain head, row counts, replay position)."""
 import json
+import os
 
 import pytest
 
@@ -97,6 +98,21 @@ def test_the_result_replaces_a_planted_link_instead_of_writing_through_it(inst, 
     assert victim.read_text() == "untouched\n"
     assert not out.is_symlink() and result(inst)["ok"] is good
     assert not list((inst.dir / "backups").glob(".restore-test.*"))
+
+
+@pytest.mark.parametrize("umask", [0o002, 0o077])
+@pytest.mark.parametrize("good", [True, False])
+def test_the_result_is_mode_644_whatever_the_umask(inst, good, umask):
+    if not good:
+        (inst.dir / "backups" / "base" / BASE_DIR / "backup_manifest").unlink()
+        (inst.dir / "backups" / "base" / "20261128-025000" / "backup_manifest").unlink()
+    old = os.umask(umask)
+    try:
+        r = run(inst)
+    finally:
+        os.umask(old)
+    assert (r.returncode == 0) is good, r.stdout + r.stderr
+    assert (inst.dir / "backups" / "restore-test.json").stat().st_mode & 0o777 == 0o644
 
 
 def test_a_good_run_compares_everything_and_records_it(inst, server):

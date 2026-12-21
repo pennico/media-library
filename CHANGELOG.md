@@ -4,6 +4,8 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+- **The restore test writes its result with mode 644** whatever cron's umask
+  is: under umask 0002 `backups/restore-test.json` was group-writable.
 - **`medialib retired-files`** deletes for good the stored files a newer
   file replaced (each nightly build of a growing read-along stayed in the
   store in full): dry run unless `--apply`, retired longer than `--days`

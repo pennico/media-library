@@ -123,6 +123,8 @@ class Install:
         e = {"PATH": "{}:{}".format(self.bin, os.environ["PATH"]), "HOME": str(self.tmp), "LANG": "C.UTF-8",
              "STUB_DIR": str(self.stub), "STUB_INST": str(self.dir), "ALERTS_FILE": str(self.alerts_file),
              "GIT_CEILING_DIRECTORIES": str(self.tmp), "TMPDIR": str(self.tmp)}
+        if "TZ" in os.environ:                # the script's `date` and the test's date.today() name the same day
+            e["TZ"] = os.environ["TZ"]
         e.update(env or {})
         return subprocess.run(["bash", str(self.ops / script), *args], capture_output=True, text=True, env=e,
                               timeout=timeout, cwd=str(self.tmp))

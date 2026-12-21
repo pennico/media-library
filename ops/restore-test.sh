@@ -49,11 +49,12 @@ cleanup() {
   rmdir "$work" 2>/dev/null || true
 }
 # The result goes to a new temp file beside $OUT (created exclusively, never through a link: backups/ is the database
-# container's folder), then renamed over $OUT (a rename replaces a link there, it doesn't follow it).
+# container's folder), then renamed over $OUT (a rename replaces a link there, it doesn't follow it). Always mode 644,
+# whatever cron's umask: nobody but the install user may write the result.
 write_out() {   # JSON
   python3 -c 'import os, sys, tempfile
 fd, tmp = tempfile.mkstemp(prefix=".restore-test.", suffix=".tmp", dir=os.path.dirname(sys.argv[1]))
-mask = os.umask(0); os.umask(mask); os.fchmod(fd, 0o666 & ~mask)
+os.fchmod(fd, 0o644)
 with os.fdopen(fd, "w", encoding="utf-8") as f:
     f.write(sys.argv[2])
 os.replace(tmp, sys.argv[1])' "$OUT" "$1"
@@ -230,9 +231,7 @@ out = {"ok": not errors, "started": E["R_STARTED"], "finished": E["R_FINISHED"],
        "dump": {"file": E["R_DUMP"], "seconds": int(E["R_DUMP_S"]), "audit": E["R_DUMP_CHAIN"],
                 "audit_head": E["R_DUMP_HEAD"], "rows": dump_rows}}
 fd, tmp = tempfile.mkstemp(prefix=".restore-test.", suffix=".tmp", dir=os.path.dirname(E["R_OUT"]))   # write_out
-mask = os.umask(0)
-os.umask(mask)
-os.fchmod(fd, 0o666 & ~mask)
+os.fchmod(fd, 0o644)
 with os.fdopen(fd, "w", encoding="utf-8") as f:
     json.dump(out, f, indent=1)
     f.write("\n")
