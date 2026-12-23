@@ -48,6 +48,11 @@ state folder: the same password and passkeys then unlock both. Point
 in all, and the cookie is signed with that folder's random key (D105). Unset,
 the shared folder is off and Lock ends the unlock here only.
 
+If Touch ID / Face ID opens your password manager first: an extension that
+stores passkeys (e.g. Bitwarden) takes every passkey request of every site, and
+asks to unlock its vault before it knows whether the passkey is there. The page
+cannot opt out. Add the console's host name to the extension's excluded domains.
+
 Optional keys in `.env`:
 
 - `TRUSTED_PEERS`: the only peers whose `Tailscale-User-Login` header counts

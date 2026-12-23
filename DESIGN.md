@@ -1108,7 +1108,8 @@ class Provider:
   how many tries are left.
 - **Front end:** one `index.html`, vanilla JS, no build step, the agent-console
   tokens (`--bg`, `--panel`, `--accent: #2f6f5b`…, dark/light, phone layout),
-  charts as inline SVG.
+  charts as inline SVG. A click runs the entry of the button's id (`CLICK_ID`)
+  or of its data attribute (`CLICK_DATA`), one entry per button (D107).
 
 ---
 
