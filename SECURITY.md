@@ -230,8 +230,14 @@ hand) and `deploy/joplin`'s npm lock, with version-update pull requests off;
 versions move by hand. Because Dependabot does not see the locks, the
 `Dependency audit` workflow (`.github/workflows/audit.yml`) runs `pip-audit`
 on them on every push and pull request and weekly, and fails on any known
-advisory; an accepted one is listed there by id with its reason here (none
-today).
+advisory; an accepted one is listed there by id with its reason here.
+Accepted today:
+
+- **CVE-2026-137940** (GHSA-rr9w-vmjp-9cg9, Pillow 13.0.0, moderate), since
+  2026-12-23, until a fixed Pillow is released and pinned. An `ImageMath`
+  integer division of a crafted 32-bit TIFF can crash the process. Nothing here
+  uses `ImageMath`, and covers are opened as JPEG, PNG or WebP only
+  (`medialib/covers.py`, `FORMATS`).
 
 **The Joplin client's npm tree** (`deploy/joplin`, Joplin CLI 3.7.1) has
 known advisories. Its version is held to what the owner's Joplin apps accept
