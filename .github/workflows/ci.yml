@@ -139,4 +139,3 @@ jobs:
           MEDIALIB_ORIGIN: https://ci.example
           CONSOLE_PASSWORD_FILE: /dev/null
           AGENT_CONSOLE_STATE: /tmp
-          SNAPSHOT_DIR: /tmp

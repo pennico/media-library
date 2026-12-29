@@ -1,6 +1,6 @@
 """The deployment's fixed facts that live in more than one file: the PostgreSQL image (compose, CI, the restore test,
-the dev cluster's version), the database log's line prefix, each program's application_name, and the cron lines'
-log folder (one no container mounts)."""
+the dev cluster's version), the database log's line prefix, each program's application_name, the cron lines'
+log folder (one no container mounts), and that the import snapshot is mounted per run only (D108)."""
 import dataclasses
 import os
 import re
@@ -76,3 +76,15 @@ def test_every_cron_line_logs_into_a_folder_no_container_mounts():
         assert mounts and not [m for m in mounts if m.rstrip("/") in ("./logs", ".", "./")], (compose, mounts)
     assert "local f=$BASE/logs/$1.log" in read("ops/lib.sh")
     assert "\nMEMOS=$BASE/logs/alert-memos\n" in read("ops/backup-alert.sh")          # not state/: the console's
+
+
+def test_no_compose_file_mounts_the_import_snapshot():
+    # D108: the import and adopt-files take the snapshot folder with `docker compose run -v` for that run only.
+    for compose in ("deploy/docker-compose.yml", "deploy/joplin/compose.yml"):
+        text = read(compose)
+        assert "SNAPSHOT_DIR" not in text and ":/snapshot" not in text, compose
+    assert "SNAPSHOT_DIR" not in read("deploy/env.example")
+    assert "SNAPSHOT_DIR" not in read(".github/workflows/ci.yml")
+    runs = [line for line in read("docs/INSTALL.md").splitlines()
+            if re.search(r"tools (import|adopt-files) /snapshot", line)]
+    assert len(runs) == 3 and all(re.search(r'run --rm -v "\$PWD/snapshot:/snapshot:ro" tools ', r) for r in runs), runs

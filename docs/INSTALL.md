@@ -81,7 +81,7 @@ docker compose run --rm tools migrate
 ## 3. Import (optional)
 
 Skip this to start with an empty library. To import, put read-only copies
-in the folder that `SNAPSHOT_DIR` names:
+in a folder of their own, here `./snapshot` in the install folder:
 
 | Path in the snapshot | What | Needed |
 |---|---|---|
@@ -96,9 +96,13 @@ Take SQLite copies with `sqlite3 <db> ".backup <copy>"`, not `cp`, while the
 apps are running.
 
 ```bash
-docker compose run --rm tools import /snapshot --out /out           # dry run: report in out/, nothing written
-docker compose run --rm tools import /snapshot --apply --out /out   # commit; again = 0 changes
+docker compose run --rm -v "$PWD/snapshot:/snapshot:ro" tools import /snapshot --out /out           # dry run: report in out/, nothing written
+docker compose run --rm -v "$PWD/snapshot:/snapshot:ro" tools import /snapshot --apply --out /out   # commit; again = 0 changes
 ```
+
+The compose file mounts no snapshot: only these one-off runs see it,
+read-only. Create the folder first (otherwise Docker creates an empty one
+as root); it can go once the import and `adopt-files` (section 5) are done.
 
 The report (`out/import-*.md`) lists every check, every field that was
 dropped and why, and anything that couldn't be matched. Running the import
@@ -145,7 +149,7 @@ The catalog lists books with an ebook file in the store: uploads, and the
 imported Calibre-Web files after
 
 ```bash
-docker compose run --rm tools adopt-files /snapshot --apply
+docker compose run --rm -v "$PWD/snapshot:/snapshot:ro" tools adopt-files /snapshot --apply
 ```
 
 ## 6. Joplin review notes (optional)

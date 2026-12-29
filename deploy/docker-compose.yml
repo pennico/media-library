@@ -166,7 +166,6 @@ services:
     volumes:
       - ./media:/media
       - ./out:/out
-      - ${SNAPSHOT_DIR}:/snapshot:ro
     working_dir: /out
     networks: [db, egress]
     security_opt:

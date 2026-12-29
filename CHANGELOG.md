@@ -4,6 +4,12 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+- **The compose file no longer mounts the import snapshot**: the `tools`
+  service had `SNAPSHOT_DIR` bound read-only at `/snapshot` on every run,
+  long after a one-off import. The import and `adopt-files` now get the
+  folder for that run only (`docker compose run --rm -v
+  "$PWD/snapshot:/snapshot:ro" tools import /snapshot`, docs/INSTALL.md 3).
+  `SNAPSHOT_DIR` can be deleted from `.env`; it is no longer read (D108).
 - **The restore test writes its result with mode 644** whatever cron's umask
   is: under umask 0002 `backups/restore-test.json` was group-writable.
 - **`medialib retired-files`** deletes for good the stored files a newer
