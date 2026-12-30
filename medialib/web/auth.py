@@ -15,6 +15,7 @@ the signature counters this console has seen are kept in its own state file,
 so a counter can never go backwards across both consoles' views.
 """
 import base64
+import errno
 import fcntl
 import hashlib
 import hmac
@@ -22,6 +23,7 @@ import json
 import math
 import os
 import secrets
+import stat
 import sys
 import tempfile
 import threading
@@ -37,6 +39,13 @@ UNLOCK_CONTEXT = b"console-unlock-v1"
 SHARED_CONTEXT = b"console-unlock-v2"      # the key with the shared key file: HMAC(key file, this + password file)
 UNLOCK_COOKIE, UNLOCK_COOKIE_DEV = "__Host-console_unlock", "console_unlock"
 FAMILY_LEN = 16                          # the nonce's first characters: the unlock it belongs to, kept across renewals
+# Every console can write the shared unlock folder, so its files are opened without following a symbolic link and only
+# as regular files, and ended-unlocks.json is read up to ENDED_MAX_BYTES: a bigger file, a link or anything but a
+# regular file there means every unlock counts as ended (fail closed) until it is removed. A Lock keeps the newest
+# ENDED_MAX_ENTRIES families (512 entries of at most 16 characters stay under 30 KiB).
+ENDED_MAX_BYTES = 64 * 1024
+ENDED_MAX_ENTRIES = 512
+KEY_MAX_BYTES = 4096
 
 
 def b64u(data):
@@ -95,14 +104,28 @@ def hash_password(pw):
     return "scrypt${}${}${}${}${}".format(n, r, p, salt.hex(), h.hex())
 
 
+def open_regular(path, flags, mode=0o600):
+    """os.open for the shared unlock folder: refuses a symbolic link as the last part (ELOOP) and anything that is not
+    a regular file (a FIFO neither blocks the open nor passes)."""
+    fd = os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, mode)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(errno.EINVAL, "not a regular file", path)
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
 def shared_key(path):
     """The consoles' shared random unlock key: read, or made by the first console that needs it (written aside and
-    linked into place, so two consoles starting at once agree on one key). None when it cannot be had."""
+    linked into place, so two consoles starting at once agree on one key). None when it cannot be had (also a link
+    or anything but a regular file of 32 to KEY_MAX_BYTES bytes)."""
     for _ in range(2):
         try:
-            with open(path, "rb") as fh:
-                key = fh.read()
-            return key if len(key) >= 32 else None
+            with os.fdopen(open_regular(path, os.O_RDONLY), "rb") as fh:
+                key = fh.read(KEY_MAX_BYTES + 1)
+            return key if 32 <= len(key) <= KEY_MAX_BYTES else None
         except FileNotFoundError:
             pass
         except OSError:
@@ -125,6 +148,38 @@ def shared_key(path):
         finally:
             os.unlink(tmp)
     return None
+
+
+class AllEnded(dict):
+    """ended-unlocks.json is too big, a link or not a regular file: every unlock family counts as ended."""
+
+    def __contains__(self, family):
+        return True
+
+
+def read_ended(path):
+    """The families in ended-unlocks.json: {} when it is missing or not JSON, AllEnded() when it is unusable."""
+    try:
+        with os.fdopen(open_regular(path, os.O_RDONLY), "rb") as fh:
+            raw = fh.read(ENDED_MAX_BYTES + 1)
+    except FileNotFoundError:
+        return {}
+    except OSError:
+        return AllEnded()
+    if len(raw) > ENDED_MAX_BYTES:
+        return AllEnded()
+    try:
+        data = json.loads(raw.decode("utf-8"))
+        return {str(k): float(v) for k, v in data.items()} if isinstance(data, dict) else {}
+    except (ValueError, TypeError, AttributeError, RecursionError):
+        return {}
+
+
+def keep_ended(data, now):
+    """What a Lock writes back: the families still running, of a plausible length, the newest ENDED_MAX_ENTRIES."""
+    live = [(k, v) for k, v in data.items() if 0 < len(k) <= FAMILY_LEN and math.isfinite(v) and v > now]
+    live.sort(key=lambda kv: kv[1], reverse=True)
+    return dict(live[:ENDED_MAX_ENTRIES])
 
 
 class Auth:
@@ -248,10 +303,14 @@ class Auth:
             return
         try:
             os.makedirs(os.path.dirname(self.ended_file), exist_ok=True)
-            with open(self.ended_file + ".lock", "a") as lk:        # two processes locking at once keep both
+            lock_fd = open_regular(self.ended_file + ".lock", os.O_WRONLY | os.O_CREAT | os.O_APPEND)
+            with os.fdopen(lock_fd, "a") as lk:                     # two processes locking at once keep both
                 fcntl.flock(lk, fcntl.LOCK_EX)
-                data = {k: v for k, v in self._read_ended().items() if v > now}
+                data = self._read_ended()
+                if isinstance(data, AllEnded):   # every unlock counts as ended already; keep it so until the host acts
+                    raise OSError(errno.EFBIG, "ended-unlocks.json is unusable", self.ended_file)
                 data[got[2]] = cap
+                data = keep_ended(data, now)
                 fd, tmp = tempfile.mkstemp(dir=os.path.dirname(self.ended_file))
                 with os.fdopen(fd, "w") as fh:
                     json.dump(data, fh)
@@ -260,22 +319,19 @@ class Auth:
             sys.stderr.write("unlock: could not record the Lock in {}: {}\n".format(self.ended_file, type(e).__name__))
 
     def _read_ended(self):
-        try:
-            with open(self.ended_file, encoding="utf-8") as fh:
-                data = json.load(fh)
-            return {str(k): float(v) for k, v in data.items()} if isinstance(data, dict) else {}
-        except (OSError, ValueError, TypeError, AttributeError):
-            return {}
+        return read_ended(self.ended_file)
 
     def _ended_on_disk(self):
         """The families ended in the state folder (read again only when the file changed)."""
         if not self.ended_file:
             return {}
         try:
-            st = os.stat(self.ended_file)
-            key = (st.st_mtime_ns, st.st_size, st.st_ino)
-        except OSError:
+            st = os.lstat(self.ended_file)
+            key = (st.st_mtime_ns, st.st_size, st.st_ino, st.st_mode)
+        except FileNotFoundError:
             return {}
+        except OSError:
+            return AllEnded()
         seen = self._ended_seen
         if seen[0] != key:
             seen = self._ended_seen = (key, self._read_ended())

@@ -4,6 +4,14 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+- **Shared unlock folder hardening**: every console that shares
+  `MEDIALIB_UNLOCK_DIR` can write it, so `key`, `ended-unlocks.json` and its
+  `.lock` are now opened without following a symbolic link and only as
+  regular files (a FIFO no longer blocks). `ended-unlocks.json` is read up to
+  64 KiB: a bigger file, a link or anything but a regular file counts as every
+  unlock ended (fail closed) until it is removed, and a Lock leaves such a
+  file as it is. A Lock keeps the newest 512 families.
+
 - **The compose file no longer mounts the import snapshot**: the `tools`
   service had `SNAPSHOT_DIR` bound read-only at `/snapshot` on every run,
   long after a one-off import. The import and `adopt-files` now get the
