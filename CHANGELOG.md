@@ -10,7 +10,9 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   regular files (a FIFO no longer blocks). `ended-unlocks.json` is read up to
   64 KiB: a bigger file, a link or anything but a regular file counts as every
   unlock ended (fail closed) until it is removed, and a Lock leaves such a
-  file as it is. A Lock keeps the newest 512 families.
+  file as it is. A Lock keeps the newest 512 families (none past the 12-hour
+  cap) and waits at most 2 s for the lock file; a number too big for a float
+  also counts as every unlock ended.
 
 - **The compose file no longer mounts the import snapshot**: the `tools`
   service had `SNAPSHOT_DIR` bound read-only at `/snapshot` on every run,

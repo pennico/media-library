@@ -171,13 +171,30 @@ def read_ended(path):
     try:
         data = json.loads(raw.decode("utf-8"))
         return {str(k): float(v) for k, v in data.items()} if isinstance(data, dict) else {}
+    except OverflowError:                # a number too big for a float: written by something else
+        return AllEnded()
     except (ValueError, TypeError, AttributeError, RecursionError):
         return {}
 
 
+def lock_exclusive(fh, wait_s=2.0):
+    """flock LOCK_EX on the folder's lock file, but give up after wait_s: a console that holds it for ever must not
+    hang a Lock in the others (OSError, which the Lock reports)."""
+    end = time.monotonic() + wait_s
+    while True:
+        try:
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return
+        except BlockingIOError:
+            if time.monotonic() >= end:
+                raise OSError(errno.EWOULDBLOCK, "the shared unlock folder's lock is held too long") from None
+            time.sleep(0.05)
+
+
 def keep_ended(data, now):
     """What a Lock writes back: the families still running, of a plausible length, the newest ENDED_MAX_ENTRIES."""
-    live = [(k, v) for k, v in data.items() if 0 < len(k) <= FAMILY_LEN and math.isfinite(v) and v > now]
+    live = [(k, v) for k, v in data.items() if 0 < len(k) <= FAMILY_LEN and math.isfinite(v)
+            and now < v <= now + MAX_UNLOCK_S + 60]
     live.sort(key=lambda kv: kv[1], reverse=True)
     return dict(live[:ENDED_MAX_ENTRIES])
 
@@ -305,7 +322,7 @@ class Auth:
             os.makedirs(os.path.dirname(self.ended_file), exist_ok=True)
             lock_fd = open_regular(self.ended_file + ".lock", os.O_WRONLY | os.O_CREAT | os.O_APPEND)
             with os.fdopen(lock_fd, "a") as lk:                     # two processes locking at once keep both
-                fcntl.flock(lk, fcntl.LOCK_EX)
+                lock_exclusive(lk)
                 data = self._read_ended()
                 if isinstance(data, AllEnded):   # every unlock counts as ended already; keep it so until the host acts
                     raise OSError(errno.EFBIG, "ended-unlocks.json is unusable", self.ended_file)

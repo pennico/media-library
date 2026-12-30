@@ -1,6 +1,7 @@
 """The consoles' shared unlock folder is writable by every console that mounts it, so its files
 are opened without following a symbolic link and only as regular files, and ended-unlocks.json is read and written with
-a size cap. Each test fails on the code before this change."""
+a size cap. Each test but the honest-use check fails on the code before this change."""
+import fcntl
 import json
 import os
 import threading
@@ -124,3 +125,30 @@ def test_a_lock_leaves_an_oversized_ended_file_as_it_is(password_file, tmp_path,
     a._ended_on_disk = lambda: {}                # reach the write even though the check already refuses the unlock
     a.end_session(token)
     assert path.read_bytes() == before and "could not record the Lock" in capsys.readouterr().err
+
+
+def test_a_number_too_big_for_a_float_ends_every_unlock(password_file, tmp_path, shared):
+    """float() of a 400-digit integer raised OverflowError, uncaught (every request with a cookie failed)."""
+    a = _auth(password_file, tmp_path, shared)
+    token, _ = a.start_session()
+    (shared / "ended-unlocks.json").write_text('{"aaaa": 1' + "0" * 400 + "}")
+    assert a.session_until(token) is None
+
+
+def test_a_lock_held_for_ever_by_another_console_does_not_hang_a_lock(password_file, tmp_path, shared, capsys):
+    a = _auth(password_file, tmp_path, shared)
+    token, _ = a.start_session()
+    with open(shared / "ended-unlocks.json.lock", "a") as other:
+        fcntl.flock(other, fcntl.LOCK_EX)
+        t0 = time.monotonic()
+        a.end_session(token)
+        assert time.monotonic() - t0 < 5
+    assert a.session_until(token) is None and "could not record the Lock" in capsys.readouterr().err
+
+
+def test_a_lock_drops_entries_beyond_any_cap(password_file, tmp_path, shared):
+    path = shared / "ended-unlocks.json"
+    path.write_text(json.dumps({"farfuture000000": time.time() + 10 ** 6}))
+    a = _auth(password_file, tmp_path, shared)
+    a.end_session(a.start_session()[0])
+    assert "farfuture000000" not in json.loads(path.read_text())
