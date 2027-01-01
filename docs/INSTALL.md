@@ -405,6 +405,16 @@ What it does, in order:
    `http://127.0.0.1:8099/healthz`; `HEALTHZ_WAIT`, default 120 s). If it
    does not, it prints the rollback command and stops with exit 1.
 
+Optional: `CHANGE_RECORD` in `.env` names a program that records each
+update or rollback for a host audit tool. When it is set, every run that took
+the lock calls it once at the end with `--source deploy --action deploy --name
+<install folder's name> [--task ID] --started <epoch> --result
+OK|FAIL|ROLLED-BACK|ROLLBACK-FAILED|INTERRUPTED -- [compose:<name>]` (the
+item only when `docker-compose.yml` changed during the run; `--task ID` or
+`DEPLOY_TASK` passes a change ticket). A recorder that fails or hangs (cut
+after `CHANGE_RECORD_WAIT` seconds from the environment, default 30) never
+fails the update.
+
 Migrations are forward-only and each runs in one transaction; a changed
 migration file stops the run. When a release changed `deploy/joplin` (the
 CHANGELOG says so), rebuild the lists client too:

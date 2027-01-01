@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Update the install to a tagged release (or a commit on main), or go back one step.
 #
-#   deploy/update.sh [--src CLONE] [--dry-run] <tag|sha>
-#   deploy/update.sh [--dry-run] --rollback
+#   deploy/update.sh [--src CLONE] [--dry-run] [--task ID] <tag|sha>
+#   deploy/update.sh [--dry-run] [--task ID] --rollback
 #
 # Run it from the install folder (docker-compose.yml, .env, app/), or set MEDIALIB_DIR to it.
 # The code comes from a git clone of this repository: --src, or MEDIALIB_SRC in .env.
@@ -28,8 +28,17 @@
 # One update or rollback at a time: a second one stops at once and changes nothing (logs/deploy.lock, held for the
 # whole run; the file names the run that holds it). Other tools that deploy this install take the same lock.
 #
+# Change record (optional): when CHANGE_RECORD in .env (or the environment) names an executable, every update or
+# rollback that took the lock runs it once when it ends, so a host audit tool can match what changed to a deploy:
+#   $CHANGE_RECORD --source deploy --action deploy --name <install folder's name> [--task ID] --started <epoch>
+#                  --result OK|FAIL|ROLLED-BACK|ROLLBACK-FAILED|INTERRUPTED -- [compose:<install folder's name>]
+# The item is given only when docker-compose.yml changed during the run. --task ID (or DEPLOY_TASK) is a change
+# ticket: a letter C, T, R or S and 1-5 digits; another value is left out. The recorder is stopped after
+# CHANGE_RECORD_WAIT seconds (environment only, default 30; KILL 5 s later) and its exit status is ignored: it never
+# fails an update. Unset: no record.
+#
 # Environment: MEDIALIB_DIR (the install folder), HEALTHZ_URL (default http://127.0.0.1:8099/healthz),
-# HEALTHZ_WAIT (seconds, default 120).
+# HEALTHZ_WAIT (seconds, default 120), CHANGE_RECORD, CHANGE_RECORD_WAIT, DEPLOY_TASK.
 set -euo pipefail
 
 usage() {
@@ -218,14 +227,52 @@ went_wrong() {   # after the swap: what failed, and the way back
   exit 1
 }
 
+compose_sum() { sha256sum < docker-compose.yml 2>/dev/null || echo none; }
+
+# The change record of this run (see the header); never changes the run's exit status. Run from the EXIT trap.
+# shellcheck disable=SC2317
+record() {
+  local rc=$1 recorder result name items=() args=() id
+  recorder=${CHANGE_RECORD:-$(val CHANGE_RECORD)}
+  [ -n "$recorder" ] || return 0
+  [ -x "$recorder" ] || { say "note: CHANGE_RECORD $recorder is not executable: no change record"; return 0; }
+  if [ "$mode" = rollback ]; then result=ROLLED-BACK; [ "$rc" = 0 ] || result=ROLLBACK-FAILED
+  else result=OK; [ "$rc" = 0 ] || result=FAIL; fi
+  [ -z "$signalled" ] || result=INTERRUPTED
+  name=$(basename "$PWD")
+  if [[ $name =~ ^[a-z0-9][a-z0-9._-]{0,63}$ ]]; then
+    args=(--name "$name")
+    [ "$(compose_sum)" = "$compose0" ] || items=("compose:$name")
+  else
+    say "note: the install folder's name $name is not one a change record takes: the record names no app"
+  fi
+  if [[ $task =~ ^[CTRS][0-9]{1,5}$ ]]; then args+=(--task "$task")
+  elif [ -n "$task" ]; then say "note: $task is not a change ticket id: the change record names none"; fi
+  if id=$(timeout -k 5 "${CHANGE_RECORD_WAIT:-30}" "$recorder" --source deploy --action deploy "${args[@]}" \
+      --started "$t0" --result "$result" -- "${items[@]}" </dev/null); then
+    say "change record $id ($result${items:+, ${items[*]}})"
+  else
+    say "note: no change record written (the ${mode} itself is not affected)"
+  fi
+}
+
+# shellcheck disable=SC2317
+on_exit() {
+  local rc=$?
+  record "$rc" || true
+  exit "$rc"
+}
+
 main() {
-  self=$0 src="" dry=0 mode=update want=""
+  self=$0 src="" dry=0 mode=update want="" task=${DEPLOY_TASK:-} signalled=""
   while [ $# -gt 0 ]; do
     case $1 in
       --src) [ $# -ge 2 ] || usage; src=$2; shift 2 ;;
       --src=*) src=${1#--src=}; shift ;;
       --dry-run) dry=1; shift ;;
       --rollback) mode=rollback; shift ;;
+      --task) [ $# -ge 2 ] || usage; task=$2; shift 2 ;;
+      --task=*) task=${1#--task=}; shift ;;
       -h|--help) usage 0 ;;
       -*) usage ;;
       *) [ -z "$want" ] || usage; want=$1; shift ;;
@@ -241,6 +288,9 @@ main() {
     exec 9>>logs/deploy.lock
     flock -n 9 || die "another deploy or rollback runs ($(head -n 1 logs/deploy.lock 2>/dev/null)): nothing changed"
     printf '%s %s pid %s\n' "$(date '+%F %T')" "${want:-rollback}" "$$" > logs/deploy.lock
+    t0=$(date +%s) compose0=$(compose_sum)
+    trap on_exit EXIT
+    trap 'signalled=1; exit 143' TERM INT HUP
   fi
   if [ "$mode" = rollback ]; then
     [ -z "$want" ] || usage

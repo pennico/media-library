@@ -4,6 +4,15 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+- **`deploy/update.sh` can leave a change record**: with `CHANGE_RECORD` in
+  `.env` naming a program, every update or rollback that took the lock runs
+  it once at the end with the result (OK, FAIL, ROLLED-BACK,
+  ROLLBACK-FAILED or INTERRUPTED), the start time, an optional change ticket
+  (`--task ID` or `DEPLOY_TASK`) and `compose:<install folder's name>` when
+  `docker-compose.yml` changed during the run, so a host audit tool can match
+  the change to the deploy. A recorder that fails or hangs never fails the
+  update. Unset (the default): nothing changes.
+
 - **Shared unlock folder hardening**: every console that shares
   `MEDIALIB_UNLOCK_DIR` can write it, so `key`, `ended-unlocks.json` and its
   `.lock` are now opened without following a symbolic link and only as

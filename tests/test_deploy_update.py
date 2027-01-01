@@ -260,3 +260,160 @@ def test_usage_and_install_folder(site):
     assert run(site, "v1", "v2").returncode == 2
     r = run(site, "v1.1.0", MEDIALIB_DIR=str(site["tmp"]))
     assert r.returncode == 1 and "install folder" in r.stderr
+
+
+# --- the change record (CHANGE_RECORD): one call when a run that took the lock ends -------------------------------
+
+RECORDER = """#!/usr/bin/env bash
+printf '%s\\n' "$*" >> "$RECORDS"
+case ${REC_MODE:-ok} in hang) sleep 60 ;; stubborn) trap '' TERM; sleep 60 ;; fail) echo "recorder: no folder" >&2; exit 1 ;; esac
+echo 20270101-120000-0123abcd
+"""
+
+
+@pytest.fixture
+def recorded(site):
+    """CHANGE_RECORD in .env names a fake recorder that writes down its arguments; returns a reader of them."""
+    rec = site["tmp"] / "bin" / "change-record"
+    _exe(rec, RECORDER)
+    with open(site["base"] / ".env", "a") as f:
+        f.write("CHANGE_RECORD={}\n".format(rec))
+    site["env"].update(RECORDS=str(site["tmp"] / "records.log"), CHANGE_RECORD_WAIT="2")
+    site["env"].pop("DEPLOY_TASK", None)
+    log = site["tmp"] / "records.log"
+    return lambda: log.read_text().splitlines() if log.exists() else []
+
+
+def _rec(line):
+    """'--source deploy ... -- items' -> (options, items)"""
+    words = line.split()
+    i = words.index("--")
+    return dict(zip(words[:i:2], words[1:i:2], strict=True)), words[i + 1:]
+
+
+def test_an_update_records_ok_and_the_changed_compose_file(site, recorded):
+    r = run(site, "v1.1.0")
+    assert r.returncode == 0, r.stdout + r.stderr
+    [line] = recorded()
+    opts, items = _rec(line)
+    assert opts.pop("--started").isdigit()
+    assert opts == {"--source": "deploy", "--action": "deploy", "--name": "install", "--result": "OK"}
+    assert items == ["compose:install"]                  # v1.1.0 brings another compose file
+    assert "change record 20270101-120000-0123abcd (OK, compose:install)" in r.stdout
+
+
+def test_an_unchanged_compose_file_gives_no_item(site, recorded):
+    (site["base"] / "docker-compose.yml").write_text("services: {}  # 1.1\n")
+    r = run(site, "v1.1.0")
+    assert r.returncode == 0, r.stdout + r.stderr
+    opts, items = _rec(recorded()[0])
+    assert opts["--result"] == "OK" and items == []
+
+
+@pytest.mark.parametrize("step", ["compose build --pull app", "tools migrate"])
+def test_a_failed_update_records_fail(site, recorded, step):
+    r = run(site, "v1.1.0", FAIL_DOCKER=step)
+    assert r.returncode == 1
+    opts, items = _rec(recorded()[0])
+    assert opts["--result"] == "FAIL" and items == ["compose:install"]   # it had installed the new compose file
+
+
+def test_a_stop_before_any_change_records_fail_without_items(site, recorded):
+    r = run(site, "v1.1.0", FAIL_DUMP="1")
+    assert r.returncode == 1 and "nothing changed" in r.stderr
+    opts, items = _rec(recorded()[0])
+    assert opts["--result"] == "FAIL" and items == []
+
+
+def test_a_rollback_records_rolled_back(site, recorded):
+    assert run(site, "v1.1.0").returncode == 0
+    r = run(site, "--rollback", "--task", "T42")
+    assert r.returncode == 0, r.stdout + r.stderr
+    opts, items = _rec(recorded()[1])
+    assert opts["--result"] == "ROLLED-BACK" and opts["--task"] == "T42" and items == ["compose:install"]
+
+
+def test_a_failed_rollback_records_rollback_failed(site, recorded):
+    assert run(site, "v1.1.0").returncode == 0
+    r = run(site, "--rollback", FAIL_DOCKER="build app")
+    assert r.returncode == 1
+    opts, _ = _rec(recorded()[1])
+    assert opts["--result"] == "ROLLBACK-FAILED"
+
+
+@pytest.mark.parametrize("how", ["option", "option=", "env", "option wins"])
+def test_the_change_ticket_reaches_the_record(site, recorded, how):
+    env = {"DEPLOY_TASK": "T1"} if how in ("env", "option wins") else {}
+    args = {"option": ["--task", "C7"], "option=": ["--task=C7"], "env": [], "option wins": ["--task", "C7"]}[how]
+    r = run(site, *args, "v1.1.0", **env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert _rec(recorded()[0])[0]["--task"] == ("T1" if how == "env" else "C7")
+
+
+@pytest.mark.parametrize("task", ["x;reboot", "C123456", "t12"])
+def test_a_value_that_is_not_a_ticket_is_left_out(site, recorded, task):
+    r = run(site, "--task", task, "v1.1.0")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "--task" not in _rec(recorded()[0])[0] and "is not a change ticket id" in r.stdout
+
+
+@pytest.mark.parametrize("mode", ["fail", "hang", "stubborn"])
+def test_a_recorder_that_fails_never_fails_the_update(site, recorded, mode):
+    import time
+    t = time.time()
+    r = run(site, "v1.1.0", REC_MODE=mode)
+    assert time.time() - t < 30                           # cut after CHANGE_RECORD_WAIT, KILL 5 s later
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "no change record written" in r.stdout and rev(site) == "v1.1.0"
+    r = run(site, "--rollback", REC_MODE=mode, FAIL_DOCKER="build app")
+    assert r.returncode == 1                              # and never turns a failure into success
+
+
+def test_no_setting_no_record(site, tmp_path):
+    rec = site["tmp"] / "bin" / "change-record"
+    _exe(rec, RECORDER)
+    site["env"]["RECORDS"] = str(tmp_path / "records.log")
+    r = run(site, "v1.1.0")                               # a recorder exists but nothing names it
+    assert r.returncode == 0 and "change record" not in r.stdout and not (tmp_path / "records.log").exists()
+    r = run(site, "--rollback", CHANGE_RECORD=str(tmp_path / "missing"))
+    assert r.returncode == 0 and "is not executable: no change record" in r.stdout
+
+
+def test_the_environment_names_the_recorder_too(site, tmp_path):
+    rec = site["tmp"] / "bin" / "change-record"
+    _exe(rec, RECORDER)
+    log = tmp_path / "records.log"
+    r = run(site, "v1.1.0", CHANGE_RECORD=str(rec), RECORDS=str(log))
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert _rec(log.read_text().splitlines()[0])[0]["--result"] == "OK"
+
+
+def test_dry_runs_and_lock_refusals_record_nothing(site, recorded):
+    assert run(site, "--dry-run", "v1.1.0").returncode == 0
+    import fcntl
+    (site["base"] / "logs").mkdir(exist_ok=True)
+    with open(site["base"] / "logs" / "deploy.lock", "a") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        assert run(site, "v1.1.0").returncode == 1
+    assert recorded() == []
+
+
+def test_a_signal_records_interrupted(site, recorded):
+    import signal
+    import time
+    slow = site["base"] / "app" / "ops" / "backup-dump.sh"
+    started = site["tmp"] / "dump-started"
+    slow.write_text(slow.read_text().replace('set -eu  # --pre-update', 'set -eu  # --pre-update\ntouch {}\nsleep 2'
+                                             .format(started)))
+    p = subprocess.Popen(["bash", str(SCRIPT), "v1.1.0"], cwd=site["tmp"], env=site["env"], stdout=subprocess.PIPE,
+                         stderr=subprocess.PIPE, text=True)
+    for _ in range(300):
+        if started.exists():
+            break
+        time.sleep(0.05)
+    p.send_signal(signal.SIGTERM)
+    p.communicate(timeout=60)
+    assert p.returncode == 143
+    opts, items = _rec(recorded()[0])
+    assert opts["--result"] == "INTERRUPTED" and items == []
+    assert rev(site) == "v1.0.0"                          # stopped after the dump, before the swap
